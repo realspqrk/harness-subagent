@@ -39,12 +39,15 @@ Ember|muse muse-ember-1.0
 Neon|agy gemini-4-neon
 Gemini 4 Hydrogen|agy gemini-4-hydrogen
 Argon|agy gemini-4-argon
+Carbon|agy gemini-4-carbon
 EOF
 
 # Listed agy models get their own effort set (unlisted pass-through: agy dry-run below).
 if ! "$PYTHON" "$REG" check-effort --backend agy --model gemini-4-argon --effort xhigh >/dev/null 2>&1 \
+  && ! "$PYTHON" "$REG" check-effort --backend agy --model gemini-4-carbon --effort xhigh >/dev/null 2>&1 \
+  && "$PYTHON" "$REG" check-effort --backend agy --model gemini-4-carbon --effort high >/dev/null 2>&1 \
   && "$PYTHON" "$REG" check-effort --backend agy --model gemini-4-hydrogen --effort xhigh >/dev/null 2>&1; then
-  ok "agy: Argon refuses xhigh, Hydrogen takes it"
+  ok "agy: Argon and Carbon refuse xhigh, Hydrogen takes it"
 else
   fail_msg "agy per-model efforts"
 fi

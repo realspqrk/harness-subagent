@@ -200,6 +200,11 @@
           "efforts": ["low", "medium", "high", "xhigh"]
         },
         {
+          "id": "gemini-4-carbon",
+          "say": ["gemini 4 carbon", "carbon"],
+          "efforts": ["low", "medium", "high"]
+        },
+        {
           "id": "gemini-4-argon",
           "say": ["gemini 4 argon", "argon"],
           "efforts": ["low", "medium", "high"]

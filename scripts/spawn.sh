@@ -22,7 +22,9 @@ Writes $RUN/stdout.md, prefers $RUN/report.md when it contains VERDICT,
 normalizes into $RUN/last.md, and records $RUN/capture-status.txt
 (ok|ok-report|usage-limit|no-verdict).
 Python 3 is required. Resume uses --resume-id and a new run directory.
-A usage limit with a reset within 24 hours waits once, then resumes that session.
+A usage limit that is not a credit, spend, or billing block and resets within
+24 hours waits once, then resumes that session, if the run saved session-id and
+session.json.
 Do not pass --continue or --last.
 EOF
 }
@@ -344,7 +346,7 @@ detect_usage_limit() {
   printf '%s\n' \
     'VERDICT — BLOCKED: usage/rate limit' \
     '' \
-    'UNVERIFIED — Child returned limit evidence, not a completed report. Keep this CLI and model. If a reset time is known and within 24 hours, and this is not a credit, spend, or billing block, spawn.sh waits and resumes this session once. Otherwise stop and ask the user. Do not switch CLI or model. Do not invent a reset time.' \
+    'UNVERIFIED — Child returned limit evidence, not a completed report. Keep this CLI and model. While spawn.sh is still running, it may be waiting to resume this session once (known reset within 24 hours, no credit, spend, or billing block, saved session). Once spawn.sh has exited, stop and ask the user. Do not switch CLI or model. Do not invent a reset time.' \
     "$evidence" >"$f"
   printf 'usage-limit\n' >"$STATUS"
 }
