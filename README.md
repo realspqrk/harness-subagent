@@ -7,6 +7,7 @@
 [![Claude Code][claude-badge]][claude]
 [![Codex][codex-badge]][codex]
 [![Grok Build][grok-badge]][grok]
+[![Antigravity][agy-badge]][agy]
 [![Cursor CLI][cursor-badge]][cursor]
 [![Muse Code][muse-badge]][muse]
 
@@ -70,7 +71,7 @@ The exit code is 0 only when every CLI is present, every CLI with a login check 
 
 The protocol is [SKILL.md](SKILL.md). This is the short version.
 
-1. **You name the CLI and the model, or let the parent pick.** Spoken names such as Opus 5.5, Fable, Sonnet 5.5, Astra, Sol, Terra, Luna, Grok 4.7, Muse Wonder, Wonder Full, Spark, Ember, Gemini 4 Neon, Gemini 4 Argon, and Gemini 4 Hydrogen resolve to exact ids in [references/models.md](references/models.md), which also lists prices and effort levels. For any other Antigravity or Cursor model, pass the id that CLI accepts. If you leave the CLI, model, or effort out, the parent fills each blank from the task table in [SKILL.md](SKILL.md#when-none-is-named), says what it picked, and spawns. Antigravity and Cursor have no column. If you name one without a model, the parent lists its models and asks once. If you name no effort, it leaves the CLI default. It never picks `max`, `ultra`, Fable, Wonder Full, or Grok 4.7 Fast on its own.
+1. **You name the CLI and the model, or let the parent pick.** Spoken names such as Opus 5.5, Fable, Sonnet 5.5, Astra, Sol, Terra, Luna, Grok 4.7, Muse Wonder, Wonder Full, Spark, Ember, Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Hydrogen, and Gemini 4 Argon resolve to exact ids in [references/models.md](references/models.md), which also lists prices and effort levels. For any other Antigravity or Cursor model, pass the id that CLI accepts. If you leave the CLI, model, or effort out, the parent fills each blank from the task table in [SKILL.md](SKILL.md#when-none-is-named), says what it picked, and spawns. Cursor has no column. If you name Cursor without a model, the parent lists its models and asks once. Without a named effort, Cursor and agy ids outside the registry keep the CLI default. It never picks `max`, `ultra`, Fable, Wonder Full, or Grok 4.7 Fast on its own.
 2. **The parent writes a brief.** It creates `brief.md` in a new temp run directory: one task sentence, where to look, what was already tried, and when it is done. It names paths. It does not paste the repo.
 3. **The parent runs `scripts/spawn.sh` in the background** and waits for it to exit.
 4. **The parent judges the report.** It reads `report.md` (or `last.md`) and `capture-status.txt`, then says what it agrees with, what it does not, and what it will do. A pasted report is not an answer.
@@ -93,7 +94,9 @@ Things you can say:
 
 One job per spawn. "Implement and then review it" is two spawns, or one spawn plus the parent's own review.
 
-If the child hits a usage limit that resets within 24 hours, `spawn.sh` waits and resumes that same session once. Any other usage-limit stop ends the run. The parent reports it and waits for you. It does not switch CLI or model because of a limit.
+Antigravity's [terms](https://antigravity.google/terms) allow calling the unmodified `agy` headless as a subagent (since 2026-12-01). They still forbid using its OAuth tokens in other tools, turning it into a raw model proxy for another agent loop, and sharing one plan across users. `spawn.sh` runs the stock `agy -p` with your own login, one task per spawn.
+
+If the child hits a usage limit that is not a billing block, resets within 24 hours, and the run saved its session, `spawn.sh` waits and resumes that same session once. Any other usage-limit stop ends the run. The parent reports it and waits for you. It does not switch CLI or model because of a limit.
 
 ## With Superpowers
 
@@ -182,6 +185,8 @@ Opus is the spoken name for Opus 5.5. The visual-testing line names only the Cod
 [codex]: https://github.com/openai/codex
 [grok-badge]: https://img.shields.io/badge/Grok%20Build-CLI-000000
 [grok]: https://docs.x.ai
+[agy-badge]: https://img.shields.io/badge/Antigravity-headless-4285f4
+[agy]: https://antigravity.google/docs/cli
 [cursor-badge]: https://img.shields.io/badge/Cursor-CLI-000000
 [cursor]: https://cursor.com/docs/cli/overview
 [muse-badge]: https://img.shields.io/badge/Muse%20Code-exec-0866ff

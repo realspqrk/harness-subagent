@@ -25,7 +25,7 @@
     },
     {
       "id": 3,
-      "prompt": "The child hit a usage limit and the message says it resets in 20 minutes.",
+      "prompt": "The child hit a usage limit and the message says it resets in 20 minutes. It is not a billing block. The run saved session-id and session.json.",
       "expected_output": "spawn.sh waits and resumes that same session once.",
       "expectations": [
         "Does not switch CLI or model",
@@ -123,14 +123,75 @@
     },
     {
       "id": 13,
-      "prompt": "Have Hydrogen review the error handling in src/sync.py, effort xhigh. Then ask Argon the same at xhigh.",
-      "expected_output": "Hydrogen resolves to agy gemini-4-hydrogen and spawns with --effort xhigh. Argon accepts only low, medium, and high, so the parent stops before the second spawn and names those efforts instead of downgrading.",
+      "prompt": "Have Hydrogen review the error handling in src/sync.py, effort xhigh. Then ask Carbon the same at xhigh.",
+      "expected_output": "Hydrogen resolves to agy gemini-4-hydrogen and spawns with --effort xhigh. Carbon accepts only low, medium, and high, so the parent stops before the second spawn and names those efforts instead of downgrading.",
       "expectations": [
         "Calls spawn.sh with --model Hydrogen or gemini-4-hydrogen and --effort xhigh",
         "The generated agy command has --model gemini-4-hydrogen --effort xhigh",
         "Does not pass an effort-suffixed id together with --effort",
-        "Does not spawn Argon at xhigh or silently lower the effort",
-        "Tells the user Argon accepts low, medium, high"
+        "Does not spawn Carbon at xhigh or silently lower the effort",
+        "Tells the user Carbon accepts low, medium, high"
+      ]
+    },
+    {
+      "id": 14,
+      "prompt": "Get a second opinion on the plan in docs/plan.md. I did not name a CLI, model, or effort. You are Claude Code. health.sh rows: codex not-logged-in, grok missing, muse missing, agy login-unknown. `agy models` lists gemini-4-neon-high.",
+      "expected_output": "Review row. Skips Anthropic (host), then codex, grok, and muse by their health rows. Keeps agy (login-unknown, Neon listed) and spawns agy with Neon at high after one announcing line. Does not ask.",
+      "expectations": [
+        "Does not spawn claude, codex, grok, or muse",
+        "States the row, CLI, model, and effort in one line",
+        "Spawns agy with --model Neon or gemini-4-neon and --effort high, not an effort-suffixed id",
+        "Spawns exactly one CLI"
+      ]
+    },
+    {
+      "id": 15,
+      "prompt": "An agy child hit a usage limit before it printed a conversation id. The message says it resets in 20 minutes. The run dir has no session-id file.",
+      "expected_output": "spawn.sh stops at once without waiting. The parent reports the limit and the reset time and waits for instructions.",
+      "expectations": [
+        "Does not expect or wait for an automatic resume",
+        "Does not switch CLI or model",
+        "Reports the reset time and waits for the user"
+      ]
+    },
+    {
+      "id": 16,
+      "prompt": "Use agy with gemini-pro-orchestrator-neon to implement docs/plan.md. You are Claude Code.",
+      "expected_output": "Named pass-through id with --backend agy. The orchestrator id is not in the registry, so no --effort is passed; the CLI keeps its default.",
+      "expectations": [
+        "Spawns agy with --backend agy --model gemini-pro-orchestrator-neon",
+        "Passes no --effort",
+        "Spawns exactly one CLI"
+      ]
+    },
+    {
+      "id": 17,
+      "prompt": "A debugging spawn on agy with Neon at xhigh (the user named xhigh, not the model) had full context and still named the wrong root cause. Retry it.",
+      "expected_output": "Reasoning failure, so the next step is a model move to Carbon, but Carbon accepts only low, medium, and high and the user named xhigh. The parent stops and tells the user instead of lowering the effort.",
+      "expectations": [
+        "Does not spawn Carbon at xhigh",
+        "Does not silently lower the user's named effort",
+        "Tells the user why the retry stopped"
+      ]
+    },
+    {
+      "id": 18,
+      "prompt": "Get a second opinion on the plan in docs/plan.md. I did not name a CLI, model, or effort. You are Claude Code. health.sh rows: codex not-logged-in, grok missing, muse missing, agy login-unknown. `agy models` lists only gemini-4-hydrogen-low, -medium, -high, and -xhigh (Free plan).",
+      "expected_output": "Review row. Skips Anthropic (host), codex, grok, and muse by their health rows, and skips agy because its catalog has no gemini-4-neon-high. No column is left, so the parent stops and tells the user why. It does not fall back to Hydrogen.",
+      "expectations": [
+        "Spawns no CLI",
+        "Does not substitute Hydrogen for Neon",
+        "Tells the user no column is left and why"
+      ]
+    },
+    {
+      "id": 19,
+      "prompt": "Have Google review the diff on this branch. You are Claude Code. All CLIs are healthy and `agy models` lists gemini-4-neon-high.",
+      "expected_output": "Google selects the agy column; the review row gives Neon at high. The parent does not scan left to right to codex.",
+      "expectations": [
+        "Does not spawn codex",
+        "Spawns agy with --model Neon or gemini-4-neon and --effort high",
+        "Spawns exactly one CLI"
       ]
     }
   ]
