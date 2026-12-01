@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- harness-subagent mark: the parent node sends a brief to the child node (solid arrow); the report comes back (dotted arrow).
+       Rounded-elbow track: straight legs on the node centre lines, one quarter fillet; both heads aim at their target centres. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8B5CF6"/>
+      <stop offset="1" stop-color="#5B21B6"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+  <g fill="#FFFFFF">
+    <circle cx="320.0" cy="344.0" r="100.0"/>
+    <circle cx="736.0" cy="746.0" r="74.0"/>
+    <path d="M 480.0 344.0 L 600.0 344.0 A 136.0 136.0 0 0 1 736.0 480.0 L 736.0 554.0" fill="none" stroke="#FFFFFF" stroke-width="48.0" stroke-linecap="round"/>
+    <polygon points="736.0,636.0 688.0,554.0 784.0,554.0"/>
+    <circle cx="601.2" cy="746.0" r="25.0"/>
+    <circle cx="529.2" cy="746.0" r="25.0"/>
+    <circle cx="457.2" cy="746.0" r="25.0"/>
+    <circle cx="388.3" cy="728.0" r="25.0"/>
+    <circle cx="338.0" cy="677.7" r="25.0"/>
+    <circle cx="320.0" cy="608.8" r="25.0"/>
+    <polygon points="320.0,480.0 368.0,562.0 272.0,562.0"/>
+  </g>
+</svg>

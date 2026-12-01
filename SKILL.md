@@ -15,7 +15,7 @@ license: MIT
 compatibility: Requires claude, codex, grok, agy, cursor-agent, and/or muse on PATH. Windows needs Git Bash. Python 3.
 metadata:
   author: realspqrk
-  version: "0.7.0"
+  version: "0.7.1"
 ---
 
 # Harness subagent
