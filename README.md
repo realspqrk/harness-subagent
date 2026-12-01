@@ -1,19 +1,24 @@
+<div align="center">
+
+<img src="assets/logo.svg" width="104" alt="harness-subagent logo: a parent node hands work to a child node, and the result comes back">
+
 # harness-subagent
 
-**Hand a bounded task to another coding-agent CLI, then judge what comes back.**
+### Hand a bounded task to another coding-agent CLI, then judge what comes back.
+
+An [Agent Skill][agentskills] for [Claude Code][claude] · [Codex][codex] · [Grok Build][grok] · [Antigravity][agy] · [Cursor CLI][cursor] · [Muse Code][muse]
 
 [![License: MIT][mit-badge]][mit]
+[![Release][release-badge]][release]
 [![Agent Skills][skills-badge]][agentskills]
-[![Claude Code][claude-badge]][claude]
-[![Codex][codex-badge]][codex]
-[![Grok Build][grok-badge]][grok]
-[![Antigravity][agy-badge]][agy]
-[![Cursor CLI][cursor-badge]][cursor]
-[![Muse Code][muse-badge]][muse]
+
+**[Install](#installation)** · [Use it](#use-it) · [Protocol](SKILL.md) · [Models](references/models.md)
+
+</div>
 
 Ever wanted to call **Codex** from **Claude Code**?  
 Ever wanted **Grok Build** to invoke **Claude Code**?  
-Ever wanted **Claude Code** to send a diff to **GPT** for a second opinion?
+Ever wanted **Claude Code** to send a diff to **Gemini** or **GPT** for a second opinion?
 
 That is this skill. You stay in the agent you already use. It becomes the parent: it writes a short brief, starts another CLI in the background, reads that CLI's report, and tells you what it agrees with, what it does not, and what it will do next.
 
@@ -175,19 +180,15 @@ Opus is the spoken name for Opus 5.5. The visual-testing line names only the Cod
 
 [MIT](LICENSE). Gerhard Petermeir / [realspqrk](https://github.com/realspqrk). Issues welcome; PRs are not the default.
 
-[mit-badge]: https://img.shields.io/badge/License-MIT-blue.svg
+[mit-badge]: https://img.shields.io/github/license/realspqrk/harness-subagent
 [mit]: LICENSE
+[release-badge]: https://img.shields.io/github/v/release/realspqrk/harness-subagent
+[release]: https://github.com/realspqrk/harness-subagent/releases/latest
 [skills-badge]: https://img.shields.io/badge/Agent%20Skills-compatible-111111
 [agentskills]: https://agentskills.io
-[claude-badge]: https://img.shields.io/badge/Claude%20Code-headless-d97706
 [claude]: https://code.claude.com/docs/en/headless
-[codex-badge]: https://img.shields.io/badge/Codex-exec-10a37f
 [codex]: https://github.com/openai/codex
-[grok-badge]: https://img.shields.io/badge/Grok%20Build-CLI-000000
 [grok]: https://docs.x.ai
-[agy-badge]: https://img.shields.io/badge/Antigravity-headless-4285f4
 [agy]: https://antigravity.google/docs/cli
-[cursor-badge]: https://img.shields.io/badge/Cursor-CLI-000000
 [cursor]: https://cursor.com/docs/cli/overview
-[muse-badge]: https://img.shields.io/badge/Muse%20Code-exec-0866ff
 [muse]: https://dev.meta.ai/docs/muse-code
