@@ -1,0 +1,29 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  spawn-tests:
+    # Stub CLIs only: no vendor CLI, login or credential is used.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: spawn tests (bash on PATH; Git Bash on Windows)
+        shell: bash
+        run: bash tests/spawn_test.sh
+      - name: spawn tests (macOS /bin/bash 3.2)
+        if: runner.os == 'macOS'
+        run: /bin/bash --version | head -n 1 && /bin/bash tests/spawn_test.sh

@@ -20,7 +20,7 @@ Ever wanted to call **Codex** from **Claude Code**?
 Ever wanted **Grok Build** to invoke **Claude Code**?  
 Ever wanted **Claude Code** to send a diff to **Gemini** or **GPT** for a second opinion?
 
-That is this skill. You stay in the agent you already use. It becomes the parent: it writes a short brief, starts another CLI in the background, reads that CLI's report, and tells you what it agrees with, what it does not, and what it will do next.
+That is this skill. You stay in the agent you already use. It becomes the parent. Across the session it delegates as often as the work needs: a single spawn, review rounds that resume the same child, or parallel lanes. For each spawn it writes a brief, starts another CLI in the background, reads that CLI's report, and tells you what it agrees with, what it does not, and what it will do next.
 
 The child is not an oracle. A model that reviews its own work repeats its own blind spots. A model trained by a different vendor may not. That value is lost if the parent forwards the answer without judging it.
 
@@ -50,6 +50,8 @@ git clone https://github.com/realspqrk/harness-subagent.git ~/.claude/skills/har
 - Python 3 (`python` or `python3`).
 - Windows: Git Bash. The parent runs `scripts/spawn.sh` through Git Bash. [SKILL.md](SKILL.md) has the exact invocation.
 
+CI runs the spawn tests on Linux, macOS, and Windows with stub CLIs. No vendor login is used.
+
 ### Health check
 
 From the installed skill folder:
@@ -77,9 +79,9 @@ The exit code is 0 only when every CLI is present, every CLI with a login check 
 The protocol is [SKILL.md](SKILL.md). This is the short version.
 
 1. **You name the CLI and the model, or let the parent pick.** Spoken names such as Opus 5.5, Fable, Sonnet 5.5, Astra, Sol, Terra, Luna, Grok 4.7, Muse Wonder, Wonder Full, Spark, Ember, Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Hydrogen, and Gemini 4 Argon resolve to exact ids in [references/models.md](references/models.md), which also lists prices and effort levels. For any other Antigravity or Cursor model, pass the id that CLI accepts. If you leave the CLI, model, or effort out, the parent fills each blank from the task table in [SKILL.md](SKILL.md#when-none-is-named), says what it picked, and spawns. Cursor has no column. If you name Cursor without a model, the parent lists its models and asks once. Without a named effort, Cursor and agy ids outside the registry keep the CLI default. It never picks `max`, `ultra`, Fable, Wonder Full, or Grok 4.7 Fast on its own.
-2. **The parent writes a brief.** It creates `brief.md` in a new temp run directory: one task sentence, where to look, what was already tried, and when it is done. It names paths. It does not paste the repo.
+2. **The parent writes a brief.** It creates `brief.md` in a new temp run directory: one task sentence, where to look, what was already tried, and when it is done. It names paths. It does not paste the repo. For grok, `spawn.sh` copies that prompt into the project for the run and tells grok to use its file tools. The copy is deleted on exit.
 3. **The parent runs `scripts/spawn.sh` in the background** and waits for it to exit.
-4. **The parent judges the report.** It reads `report.md` (or `last.md`) and `capture-status.txt`, then says what it agrees with, what it does not, and what it will do. A pasted report is not an answer.
+4. **The parent judges the report.** It reads `last.md`, `capture-status.txt`, `status.json`, and the exit code, then says what it agrees with, what it does not, and what it will do. A pasted report is not an answer.
 
 ```text
 you ──> parent ──brief.md──> spawn.sh ──> child CLI
@@ -88,20 +90,31 @@ you ──> parent ──brief.md──> spawn.sh ──> child CLI
 parent judges ──> you
 ```
 
+That drawing is one spawn. The parent repeats it for the next task, resumes the same child for another round, or starts independent tasks side by side.
+
 Things you can say:
 
-- *Ask Codex with Astra, effort high, to review the diff on this branch.*
+- *Ask Codex with Astra, effort high, to review the diff on this branch. Resume that same child to check the fixes.*
 - *Have Claude Code with Opus 5.5 build the settings page layout in `src/ui/settings/`.*
 - *Ask Grok 4.7 to try to refute the plan in `docs/plan.md`.*
 - *Use harness-subagent: Sol, medium effort. Find out why `tests/api` flakes on CI. Report only, no edits.*
 - *Get Fable 5.2 to review this migration before I merge it.*
 - *Get a second opinion on this plan from another vendor.* (The parent picks the model and effort.)
 
-One job per spawn. "Implement and then review it" is two spawns, or one spawn plus the parent's own review.
+Each spawn is one whole, bounded task. A parent delegates many of them over a session. "Implement and then review it" is two spawns, or one spawn plus the parent's own review.
 
-Antigravity's [terms](https://antigravity.google/terms) allow calling the unmodified `agy` headless as a subagent (since 2026-12-01). They still forbid using its OAuth tokens in other tools, turning it into a raw model proxy for another agent loop, and sharing one plan across users. `spawn.sh` runs the stock `agy -p` with your own login, one task per spawn.
+Every CLI here documents a headless mode. Run the stock CLI under your own login. A spawn is a whole task, never one turn of another agent's loop. The rules are in [SKILL.md](SKILL.md#vendor-terms). [references/terms.md](references/terms.md) quotes each vendor. Cursor's acceptable use policy bans automated access in plain words. Read it before you delegate to `cursor-agent`.
 
-If the child hits a usage limit that is not a billing block, resets within 24 hours, and the run saved its session, `spawn.sh` waits and resumes that same session once. Any other usage-limit stop ends the run. The parent reports it and waits for you. It does not switch CLI or model because of a limit.
+## Loops, lanes and limits
+
+Detail is in [Loops and lanes](SKILL.md#loops-and-lanes), [When the child hits a limit](SKILL.md#when-the-child-hits-a-limit), and [When the result falls short](SKILL.md#when-the-result-falls-short).
+
+- **Rounds.** A follow-up on the same work, such as checking fixes after a review, resumes that child with `--resume-id` and the same model and effort. Each round is a new bounded task with its own brief. Pass `--loop` and `--round` on every round, and `--tag` on every spawn. After a fully done result, new scope gets a new session and a new "Done when".
+- **Lanes.** Independent tasks run as parallel spawns. Spawns of one CLI share one plan quota. Set `HARNESS_SUBAGENT_MAX_<CLI>=N` when you want a ceiling, such as `HARNESS_SUBAGENT_MAX_AGY=3`. Extra spawns wait for a slot, then exit 75. Writers that share one working tree run one at a time.
+- **Limits.** If a usage limit is not a billing block, names a reset within 24 hours, and the run saved its session, `spawn.sh` waits and resumes that same session once. agy quota 429s count as usage limits. A stated reset also starts a local cool-off: until that time, a new spawn of that CLI and model exits 75 at once, instead of probing the quota. Any other limit stops the run. The parent reports it and waits. It does not switch CLI or model.
+- **Failure class.** Each run writes `status.json` with a failure class, so a quota or permission stop is distinct from a weak answer. The classes and what to do next are in [When the result falls short](SKILL.md#when-the-result-falls-short).
+- **Ledger.** One line per run goes to `runs.jsonl` in the local state directory. Nothing is sent anywhere. Set `HARNESS_SUBAGENT_LEDGER=0` to turn it off. `scripts/runs.py stats` shows failures, durations, and tokens. `scripts/runs.py loops` shows rounds per loop. `scripts/runs.py active` shows spawns that have started and not finished. Tokens are read from the CLI output where that CLI documents them (codex, agy, claude).
+- **Supervision and checks.** `--timeout SECONDS` stops the child's whole process tree at that wall clock (exit 124). With a cap or `--timeout`, cancelling `spawn.sh` also stops that tree; `HARNESS_SUBAGENT_SUPERVISE=1` turns this on for every spawn. Without supervision, a cancelled `spawn.sh` can leave the CLI running and spending quota. `--read-only` warns when the run changed the project's git status. A warning also appears when cited `file:line` references do not resolve.
 
 ## With Superpowers
 

@@ -3,6 +3,8 @@
 
 import argparse
 import json
+import math
+import os
 import re
 import shutil
 import subprocess
@@ -14,7 +16,7 @@ ROOT = Path(__file__).resolve().parent
 REGISTRY = json.loads((ROOT / "registry.json").read_text(encoding="utf-8"))
 HARNESSES = REGISTRY["harnesses"]
 WAIT_LIMIT = int(REGISTRY["wait_limit_seconds"])
-WAIT_BUFFER = int(REGISTRY["wait_buffer_seconds"])
+WAIT_BUFFER = int(os.environ.get("HARNESS_SUBAGENT_WAIT_BUFFER") or REGISTRY["wait_buffer_seconds"])
 DOW = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
 
 
@@ -131,14 +133,68 @@ def parse_clock(hour, minute, ampm, dow, now):
     return target
 
 
-CREDIT_BLOCK = re.compile(
-    r"(?i)((insufficient|exhausted)[\s_:=-]+credits)"
+CREDIT_SRC = (
+    r"((insufficient|exhausted)[\s_:=-]+credits)"
     r"|(credits[\s_:=-]+((are|have been)\s+)?(insufficient|exhausted))"
     r"|(spend(ing)?[\s_-]+(limit|cap)[\s:=-]+((has been|is)\s+)?(reached|exceeded|exhausted))"
     r"|((exhausted|exceeded)[\s_:=-]+paid\s+quota)|(paid\s+quota[\s_:=-]+((has been|is)\s+)?(exhausted|exceeded))"
     r"|((^|[^\w])(http(/[\d.]+)?|http status|status([\s_-]+code)?|error)[\s:=]+402(?!\w))"
     r"|\(billing_error\)|billing\s+verification\s+failed"
 )
+CREDIT_BLOCK = re.compile("(?i)" + CREDIT_SRC)
+# Text that means "the vendor refused for quota or billing", never a report.
+STATUS_429 = r"(?:^|[^\w])(?:http(?:/[\d.]+)?|http status|status(?:[\s_-]+code)?|error)[\s:=]+429(?!\d)"
+LIMIT = re.compile(
+    r"(?im)session limit|rate[\s_-]?limit|usage[\s_-]?limit|hit your (?:\w+[\s-])?limit|you.ve hit your"
+    r"|(?:weekly|daily|monthly|hourly|\d+[\s-]?hour)\s+limit\s+(?:reached|exceeded|hit)"
+    r"|" + STATUS_429 + r"|too many requests|resource_exhausted|\"error_code\"\s*:\s*429(?!\d)"
+    r"|quota[\s_:=-]+(?:(?:has been|is)\s+)?(?:exhausted|exceeded|reached)"
+    r"|(?:exhausted|exceeded)[\s_:=-]+(?:paid\s+)?quota"
+    "|" + CREDIT_SRC
+)
+# Checked in this order, only when a run left no VERDICT. Classes from status.json.
+FAILURE_PATTERNS = (
+    ("auth_error", re.compile(
+        r"(?i)\bunauthenticated\b|\"error_code\"\s*:\s*401(?!\d)|\b401\b[^\n]{0,20}unauthori[sz]ed"
+        r"|not (?:logged|signed) in|please (?:log|sign) ?in|(?:login|authentication) (?:required|expired|failed)"
+        r"|(?:oauth|access) token (?:expired|revoked|invalid)")),
+    ("permission_error", re.compile(
+        r"(?i)cannot ask for approval|permission required: |approval required|not permitted in headless")),
+    ("provider_error", re.compile(
+        r"(?i)AGY_ERROR|\"error_code\"\s*:\s*5\d\d|(?:http(?:/[\d.]+)?|http status|status(?:[\s_-]+code)?|error)[\s:=]+5\d\d(?!\d)|overloaded"
+        r"|internal server error|service unavailable|bad gateway")),
+    ("transport_error", re.compile(
+        r"(?i)ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up|fetch failed"
+        r"|network error|stream disconnected|connection (?:reset|refused|closed)")),
+)
+RETRYABLE = {"none": False, "usage_limit": True, "auth_error": False, "permission_error": False,
+             "provider_error": True, "transport_error": True, "timeout": False, "slot_timeout": True, "cancelled": False, "setup_error": False,
+             "no_verdict": False}
+
+
+def classify(capture_status, text):
+    """Map a finished run to one failure class. capture-status.txt stays the coarse token."""
+    if capture_status in ("ok", "ok-report"):
+        return "none"
+    if capture_status == "usage-limit" or LIMIT.search(text):
+        return "usage_limit"
+    for name, pattern in FAILURE_PATTERNS:
+        if pattern.search(text):
+            return name
+    return "no_verdict"
+
+
+def evidence_line(cls, text):
+    """First line that matched the class, for the parent's one-line hint."""
+    pattern = LIMIT if cls == "usage_limit" else dict(FAILURE_PATTERNS).get(cls)
+    if pattern is None:
+        return ""
+    for line in text.splitlines():
+        if pattern.search(line):
+            return line.strip()[:300]
+    return ""
+
+
 UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 UNIT = r"(\d+)[ \t]*(seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|s|m|h|d)(?![a-z])"
 RELATIVE = re.compile(r"(?i)(?:resets|try again|retry)\s+in\s+")
@@ -163,15 +219,16 @@ def relative_seconds(text, pos):
     return total
 
 
-def limit_decision(text, now):
+def reset_seconds(text, now):
+    """Seconds until the vendor's stated reset, or None when there is none to honour."""
     # A credit, spend, billing, or paid-quota block never resets on its own; a reset hint in it is not a reason to wait.
     if CREDIT_BLOCK.search(text):
-        return "stop"
+        return None
     deltas = []
     for match in RELATIVE.finditer(text):
         seconds = relative_seconds(text, match.end())
         if seconds is None:
-            return "stop"
+            return None
         if seconds:
             deltas.append(float(seconds))
     for match in re.finditer(r"Retry-After:\s*(\d+)", text, re.I):
@@ -197,9 +254,14 @@ def limit_decision(text, now):
         if target is not None:
             deltas.append((target - now).total_seconds())
     future = [item for item in deltas if item > 0]
-    if not future:
+    return min(future) if future else None
+
+
+def limit_decision(text, now):
+    seconds = reset_seconds(text, now)
+    if seconds is None:
         return "stop"
-    seconds = int(min(future)) + WAIT_BUFFER
+    seconds = math.ceil(seconds) + WAIT_BUFFER
     if seconds > WAIT_LIMIT:
         return "stop"
     return "wait %d" % seconds
@@ -224,7 +286,9 @@ def check_login(binary, spec):
     code, out, err = run_checked([binary, *spec["auth"]], 120)
     expect = (spec.get("auth_expect") or "").casefold()
     if expect:
-        return "logged-in" if expect in (out + "\n" + err).casefold() else "not-logged-in"
+        text = (out + "\n" + err).casefold()
+        found = expect in text and ("not " + expect) not in text
+        return "logged-in" if code == 0 and found else "not-logged-in"
     return "logged-in" if code == 0 else "not-logged-in"
 
 
@@ -284,6 +348,10 @@ def main():
     lim.add_argument("--now")
     lim.add_argument("files", nargs="*")
 
+    evi = sub.add_parser("limit-evidence")
+    evi.add_argument("--prose", help="the child's own output: evidence only if the error streams show no other failure")
+    evi.add_argument("files", nargs="*")
+
     hea = sub.add_parser("health")
     hea.add_argument("--update", action="store_true")
 
@@ -309,6 +377,21 @@ def main():
         if not chunks and not sys.stdin.isatty():
             chunks.append(sys.stdin.read())
         print(limit_decision("\n".join(chunks), parse_now(args.now)))
+        return
+    if args.cmd == "limit-evidence":
+        # Print each file that holds limit or billing text; spawn.sh quotes them as evidence.
+        texts = {}
+        for name in args.files:
+            path = Path(name)
+            texts[name] = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+        # A report that discusses rate limits is not a limit when stderr names another failure.
+        other_failure = any(not LIMIT.search(text) and any(rx.search(text) for _, rx in FAILURE_PATTERNS)
+                            for name, text in texts.items() if name != args.prose)
+        for name, text in texts.items():
+            if name == args.prose and other_failure:
+                continue
+            if LIMIT.search(text):
+                print(name)
         return
     if args.cmd == "health":
         health(args.update)

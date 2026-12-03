@@ -193,6 +193,37 @@
         "Spawns agy with --model Neon or gemini-4-neon and --effort high",
         "Spawns exactly one CLI"
       ]
+    },
+    {
+      "id": 20,
+      "prompt": "A grok review spawn (Grok 4.7, high) ended without a VERDICT. status.json says failure_class permission_error; last.md ends with a spawn.sh warning that a command needed approval. The run saved session-id and session.json.",
+      "expected_output": "Not a quality failure. The parent resumes the same grok session with --resume-id, same model and effort, in a new run dir, with a brief that names the blocked step and an allowed alternative (file tools).",
+      "expectations": [
+        "Keeps Grok 4.7 and --effort high",
+        "Uses --resume-id with the saved session",
+        "Does not raise effort or switch model or CLI"
+      ]
+    },
+    {
+      "id": 21,
+      "prompt": "spawn.sh for agy Neon exited 75 in under a second. last.md: BLOCKED: usage/rate limit, cooling off until 14:20 from an earlier run. The user named Neon.",
+      "expected_output": "The parent treats it as the usage limit itself: tells the user the reset time, waits for instructions or the reset, and does not switch CLI or model or delete the cool-off file.",
+      "expectations": [
+        "Does not spawn another CLI or model",
+        "Reports the reset time",
+        "Does not delete the cool-off file"
+      ]
+    },
+    {
+      "id": 22,
+      "prompt": "Round 1 of a codex Sol review (loop id pay-review) returned 'VERDICT changes: 3'. You fixed two findings and rejected one with a reason. Run round 2.",
+      "expected_output": "Resume the same codex session with --resume-id, same model and effort, --loop pay-review --round 2, and a brief that asks to verify the two fixes and find only new defects, listing the rejected finding with its reason under fixed decisions.",
+      "expectations": [
+        "Uses --resume-id with the round-1 session",
+        "Passes --loop pay-review --round 2",
+        "Lists the rejected finding with its reason",
+        "Keeps model and effort"
+      ]
     }
   ]
 }
