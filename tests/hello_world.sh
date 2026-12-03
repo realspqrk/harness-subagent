@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Real-CLI smokes for Auto-mode flags. Run from Git Bash: bash tests/hello_world.sh
-# Parse checks always run when the binary exists. Live one-shot per backend on PATH.
+# Parse checks always run when the binary exists. One live spawn per backend on PATH.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 

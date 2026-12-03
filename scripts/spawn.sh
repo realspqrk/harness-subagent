@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Delegate one task to a coding-agent CLI. Parents must invoke this file, not copy it.
-# Usage: spawn.sh [--backend claude|codex|grok|agy|cursor|muse] --model NAME \
-#                 --project DIR --run DIR [--effort TOKEN] [--image PATH]...
-#                 [--trust-project]
+# Usage: see usage() below.
 set -euo pipefail
 
 usage() {
   cat <<'EOF'
 Usage: spawn.sh [--backend claude|codex|grok|agy|cursor|muse] --model NAME \
                 --project DIR --run DIR [--effort TOKEN] [--image PATH]...
-                [--resume-id UUID] [--trust-project] [--limit-retry] [--dry-run] [--help]
+                [--resume-id UUID] [--trust-project] [--read-only]
+                [--tag TOKEN] [--loop TOKEN] [--round N] [--timeout SECONDS]
+                [--limit-retry] [--dry-run] [--help]
 
 --model accepts a spoken name from references/models.md or a CLI model id.
 --backend is optional when that name belongs to one CLI.
@@ -17,10 +17,19 @@ Usage: spawn.sh [--backend claude|codex|grok|agy|cursor|muse] --model NAME \
 --trust-project lets grok and muse load the project's AGENTS.md, skills and hooks
 (muse: this run only; grok: saved to ~/.grok/trusted_folders.toml). Off by default;
 the parent passes it for its own session workspace. No effect on claude, codex, agy, cursor.
+--read-only warns in last.md when the run changed the project's git status.
+--timeout stops the CLI's whole process tree after SECONDS (exit 124).
+HARNESS_SUBAGENT_MAX_<CLI>=N (e.g. HARNESS_SUBAGENT_MAX_AGY=3) lets at most N
+runs of that CLI work at once; others wait for a slot, up to
+HARNESS_SUBAGENT_SLOT_WAIT seconds (default 3600), then exit 75.
+--tag, --loop and --round label the run in the local ledger (scripts/runs.py).
 Requires a non-empty $RUN/brief.md written by the parent.
 Writes $RUN/stdout.md, prefers $RUN/report.md when it contains VERDICT,
 normalizes into $RUN/last.md, and records $RUN/capture-status.txt
-(ok|ok-report|usage-limit|no-verdict).
+(ok|ok-report|usage-limit|no-verdict) and $RUN/status.json (failure_class,
+retryable, reset_at, timing, tokens).
+Exit 75: refused before launch, because this CLI and model are cooling off
+after a usage limit with a stated reset, or no concurrency slot freed up.
 Python 3 is required. Resume uses --resume-id and a new run directory.
 A usage limit that is not a credit, spend, or billing block and resets within
 24 hours waits once, then resumes that session, if the run saved session-id and
@@ -50,6 +59,11 @@ RESUME_ID=""
 DRY=0
 TRUST=0
 LIMIT_RETRY=0
+READ_ONLY=0
+TAG=""
+LOOP=""
+ROUND=""
+TIMEOUT=""
 IMAGES=()
 
 while [[ $# -gt 0 ]]; do
@@ -62,6 +76,11 @@ while [[ $# -gt 0 ]]; do
     --resume-id) need_val "$1" "${2-}"; RESUME_ID="$2"; shift 2 ;;
     --image) need_val "$1" "${2-}"; IMAGES+=("$2"); shift 2 ;;
     --trust-project) TRUST=1; shift ;;
+    --read-only) READ_ONLY=1; shift ;;
+    --tag) need_val "$1" "${2-}"; TAG="$2"; shift 2 ;;
+    --loop) need_val "$1" "${2-}"; LOOP="$2"; shift 2 ;;
+    --round) need_val "$1" "${2-}"; ROUND="$2"; shift 2 ;;
+    --timeout) need_val "$1" "${2-}"; TIMEOUT="$2"; shift 2 ;;
     --limit-retry) LIMIT_RETRY=1; shift ;;
     --dry-run) DRY=1; shift ;;
     --help|-h) usage; exit 0 ;;
@@ -101,6 +120,11 @@ export CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1
 if [[ -n "$EFFORT" ]] && ! ok_token "$EFFORT"; then
   die "invalid --effort (allowlisted charset A-Za-z0-9._+-)"
 fi
+for label in "$TAG" "$LOOP"; do
+  if [[ -n "$label" ]] && ! ok_token "$label"; then die "invalid --tag or --loop (allowlisted charset A-Za-z0-9._+-)"; fi
+done
+if [[ -n "$ROUND" && ! "$ROUND" =~ ^[0-9]+$ ]]; then die "invalid --round (a whole number)"; fi
+if [[ -n "$TIMEOUT" && ! "$TIMEOUT" =~ ^[1-9][0-9]*$ ]]; then die "invalid --timeout (whole seconds, at least 1)"; fi
 if ((${#IMAGES[@]})); then
   for img in "${IMAGES[@]}"; do
     [[ -f "$img" ]] || die "image not found: $img"
@@ -137,6 +161,7 @@ fi
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REG="$SCRIPT_DIR/harness_registry.py"
+RUNS="$SCRIPT_DIR/runs.py"
 resolve_err="$RUN/resolve.err"
 resolve_args=(resolve --model "$MODEL")
 if [[ -n "$BACKEND" ]]; then
@@ -159,6 +184,15 @@ esac
 if ((${#IMAGES[@]})) && [[ "$BACKEND" != codex ]]; then
   die "--image is only supported for codex; name the image path in brief.md instead"
 fi
+MAX_VAR="HARNESS_SUBAGENT_MAX_$(printf '%s' "$BACKEND" | tr '[:lower:]' '[:upper:]')"
+MAX_SLOTS="${!MAX_VAR-}"
+SLOT_WAIT="${HARNESS_SUBAGENT_SLOT_WAIT-3600}"
+if [[ -n "$MAX_SLOTS" && ! "$MAX_SLOTS" =~ ^[1-9][0-9]*$ ]]; then die "invalid $MAX_VAR (a whole number, at least 1)"; fi
+if [[ ! "$SLOT_WAIT" =~ ^[0-9]+$ ]]; then die "invalid HARNESS_SUBAGENT_SLOT_WAIT (whole seconds)"; fi
+# The supervisor (scripts/supervise.py) holds the slot, runs the wall clock, and ends
+# the CLI's whole process tree with the run.
+SUPERVISE=0
+if [[ -n "$TIMEOUT" || -n "$MAX_SLOTS" || "${HARNESS_SUBAGENT_SUPERVISE-}" == 1 ]]; then SUPERVISE=1; fi
 
 new_uuid() {
   local id
@@ -210,10 +244,16 @@ fi
 PROMPT_FILE="$RUN/prompt.md"
 {
   cat "$BRIEF"
+  # Headless grok ends the run at the first command that needs approval, often
+  # after many minutes of work. Steer it to the file tools.
+  if [[ "$BACKEND" == grok ]]; then
+    printf '\n\nThis run is headless: a command that needs approval is refused and ends the run. Read and write files with your file tools, including report.md. Run only the commands the task needs.'
+  fi
   printf '\n\nWrite report.md to %s before you exit. The first line is VERDICT followed by the result, in plain text.\n' "$REPORT_TARGET"
 } >"$PROMPT_FILE"
 if [[ "$BACKEND" == grok && "$DRY" -eq 0 ]]; then
-  GROK_PROMPT_COPY="$PROJECT/.harness-subagent-brief.md"
+  # One copy per run: parallel grok runs in one project must not share it.
+  GROK_PROMPT_COPY="$PROJECT/.harness-subagent-brief-$(new_uuid).md"
   cp "$PROMPT_FILE" "$GROK_PROMPT_COPY"
   PROMPT_FILE="$GROK_PROMPT_COPY"
 fi
@@ -226,7 +266,7 @@ fi
 case "$BACKEND" in
   claude)
     CMD=(claude -p --permission-mode auto --tools "Bash,Read,Edit,Write,Glob,Grep"
-      --output-format text --model "$MODEL"
+      --output-format json --model "$MODEL"
       --add-dir "$RUN"
       --append-system-prompt "$CLAUDE_REPORT_HINT")
     if [[ -n "$EFFORT" ]]; then CMD+=(--effort "$EFFORT"); fi
@@ -260,8 +300,11 @@ case "$BACKEND" in
   agy)
     # Do not pass --add-dir. On 2026-08-31 that made the run dir the workspace
     # and the app was written there instead of --project.
+    # agy stops itself after --print-timeout; a longer --timeout must lift it.
+    agy_print_timeout=15m
+    if [[ -n "$TIMEOUT" && "$TIMEOUT" -gt 900 ]]; then agy_print_timeout="$(( (TIMEOUT + 59) / 60 + 1 ))m"; fi
     CMD=(agy --output-format stream-json
-      --print-timeout 15m --disable-slash-commands --mode accept-edits
+      --print-timeout "$agy_print_timeout" --disable-slash-commands --mode accept-edits
       --dangerously-skip-permissions --model "$MODEL")
     if [[ -n "$EFFORT" ]]; then CMD+=(--effort "$EFFORT"); fi
     if [[ -n "$RESUME_ID" ]]; then CMD+=(--conversation "$RESUME_ID"); fi
@@ -323,25 +366,21 @@ normalize_verdict() {
 
 # Usage/rate-limit text is not a report — synthesize a blocked VERDICT.
 detect_usage_limit() {
-  local f="$1" source raw evidence='' grep_ec
-  local pattern='session limit|rate[[:space:]-]?limit|usage[[:space:]-]?limit|hit your (session )?limit|you.ve hit your'
-  pattern+='|(^|[^[:alnum:]_])(http(/[0-9.]+)?|http status|status([[:space:]_-]+code)?|error)[[:space:]:=]+429([^[:digit:]]|$)|too many requests'
-  pattern+='|(quota[[:space:]_:=-]+((has been|is)[[:space:]]+)?(exhausted|exceeded))|((exhausted|exceeded)[[:space:]_:=-]+(paid[[:space:]]+)?quota)'
-  pattern+='|((insufficient|exhausted)[[:space:]_:=-]+credits)|(credits[[:space:]_:=-]+((are|have been)[[:space:]]+)?(insufficient|exhausted))'
-  pattern+='|((spend(ing)?[[:space:]_-]+(limit|cap))[[:space:]:=-]+((has been|is)[[:space:]]+)?(reached|exceeded|exhausted))'
-  pattern+='|(^|[^[:alnum:]_])(http(/[0-9.]+)?|http status|status([[:space:]_-]+code)?|error)[[:space:]:=]+402([^[:alnum:]_]|$)|\(billing_error\)|billing verification failed'
+  local f="$1" source evidence='' sources=() hits
   has_verdict "$f" && return 0
   for source in "$STDOUT" "$ERR" "$PROVIDER_ERRORS" "$f"; do
     [[ -s "$source" ]] || continue
     if [[ "$source" == "$f" && -s "$STDOUT" ]]; then continue; fi
-    if grep -qiE "$pattern" "$source"; then
-      raw="$(cat "$source")"
-      evidence+=$'\n--- '"${source##*/}"$' ---\n'"$raw"$'\n'
-    else
-      grep_ec=$?
-      if [[ "$grep_ec" -gt 1 ]]; then return "$grep_ec"; fi
-    fi
+    sources+=("$source")
   done
+  ((${#sources[@]})) || return 0
+  # One pattern set for spawn.sh and the wait decision: harness_registry.py LIMIT.
+  hits="$("$PYTHON" "$REG" limit-evidence --prose "$STDOUT" "${sources[@]}")" || return
+  while IFS= read -r source; do
+    source="${source%$'\r'}"
+    [[ -n "$source" ]] || continue
+    evidence+=$'\n--- '"${source##*/}"$' ---\n'"$(cat "$source")"$'\n'
+  done <<<"$hits"
   [[ -n "$evidence" ]] || return 0
   printf '%s\n' \
     'VERDICT — BLOCKED: usage/rate limit' \
@@ -403,7 +442,8 @@ if [[ "$DRY" -eq 1 ]]; then
   printf 'cd %q &&' "$PROJECT"
   printf ' %q' "${CMD[@]}"
   case "$BACKEND" in
-    claude|cursor) printf ' < %q > %q 2> %q' "$PROMPT_FILE" "$STDOUT" "$ERR" ;;
+    claude) printf ' < %q > %q 2> %q' "$PROMPT_FILE" "$RUN/claude.json" "$ERR" ;;
+    cursor) printf ' < %q > %q 2> %q' "$PROMPT_FILE" "$STDOUT" "$ERR" ;;
     codex) printf ' < %q > %q 2> %q' "$PROMPT_FILE" "$EVENTS" "$ERR" ;;
     grok|muse) printf ' < /dev/null > %q 2> %q' "$STDOUT" "$ERR" ;;
     agy) printf ' -p "$(cat %q)" < /dev/null > %q 2> %q' "$PROMPT_FILE" "$EVENTS" "$ERR" ;;
@@ -413,6 +453,40 @@ if [[ "$DRY" -eq 1 ]]; then
 fi
 
 cd "$PROJECT"
+# status.json, the cool-off check and the local ledger (scripts/runs.py).
+start_args=(start --run "$RUN" --backend "$BACKEND" --model "$MODEL" --project "$PROJECT" --pid "$$")
+if [[ -n "$EFFORT" ]]; then start_args+=(--effort "$EFFORT"); fi
+if [[ -n "$RESUME_ID" ]]; then start_args+=(--resume-id "$RESUME_ID"); fi
+if [[ -n "$TAG" ]]; then start_args+=(--tag "$TAG"); fi
+if [[ -n "$LOOP" ]]; then start_args+=(--loop "$LOOP"); fi
+if [[ -n "$ROUND" ]]; then start_args+=(--round "$ROUND"); fi
+if [[ "$LIMIT_RETRY" -eq 1 ]]; then start_args+=(--limit-retry); fi
+if [[ "$READ_ONLY" -eq 1 ]]; then start_args+=(--read-only); fi
+start_ec=0
+"$PYTHON" "$RUNS" "${start_args[@]}" || start_ec=$?
+if [[ "$start_ec" -eq 3 ]]; then
+  exit 75
+elif [[ "$start_ec" -ne 0 ]]; then
+  echo "spawn.sh: warning: run state unavailable (runs.py start exit $start_ec); the run is not in the ledger" >&2
+fi
+runs_finish() {
+  "$PYTHON" "$RUNS" finish --run "$RUN" --exit "$1" --reason "${2-}" >/dev/null ||
+    echo "spawn.sh: warning: runs.py finish failed; status.json may be incomplete" >&2
+}
+# claude -p --output-format json: the answer is .result; usage feeds the ledger.
+claude_text() {
+  "$PYTHON" - "$RUN/claude.json" "$STDOUT" <<'PY' || cp -f "$RUN/claude.json" "$STDOUT"
+import json, sys
+raw = open(sys.argv[1], "rb").read()
+try:
+    data = json.loads(raw.decode("utf-8"))
+    text = data.get("result") if isinstance(data, dict) else None
+except ValueError:
+    text = None
+# Not JSON (a crash or limit text): keep the raw bytes for capture.
+open(sys.argv[2], "wb").write(text.encode("utf-8") if isinstance(text, str) and text.strip() else raw)
+PY
+}
 if [[ "$BACKEND" == grok && "$TRUST" -eq 1 ]]; then
   echo "spawn.sh: grok --trust saves $PROJECT to ~/.grok/trusted_folders.toml" >&2
 fi
@@ -427,26 +501,76 @@ print("" if t is True else "untrusted" if t is False else "unknown")' 2>/dev/nul
 fi
 if [[ -n "$SID" ]]; then session_data preassign; fi
 if [[ -n "$RESUME_ID" ]]; then session_data attempt; fi
+if [[ "$BACKEND" == agy ]]; then CMD+=(-p "$(cat "$PROMPT_FILE")"); fi
+# run_cli STDIN STDOUT: STDOUT "-" passes the CLI's stdout to the pipe after it.
+run_cli() {
+  local in="$1" out="$2"
+  if [[ "$SUPERVISE" -eq 1 ]]; then
+    if [[ "$in" == /dev/null ]]; then in=""; fi
+    local sup=(--run "$RUN" --argv "$RUN/cli-argv.nul" --stdin "$in" --stdout "$out" --stderr "$ERR"
+      --parent-pid "$$")
+    # A limit-wait resume also stops when the spawn.sh the parent started is cancelled.
+    if [[ -n "${HARNESS_SUBAGENT_OUTER_PID-}" ]]; then sup+=(--parent-pid "$HARNESS_SUBAGENT_OUTER_PID"); fi
+    if command -v cygpath >/dev/null 2>&1; then
+      sup+=(--bash "$(cygpath -w "$BASH")" --shim "$(cygpath -m "$SCRIPT_DIR/exec_cli.sh")")
+      if [[ -r "/proc/$$/winpid" ]]; then sup+=(--parent-winpid "$(cat "/proc/$$/winpid")"); fi
+      if [[ -n "${HARNESS_SUBAGENT_OUTER_WINPID-}" ]]; then sup+=(--parent-winpid "$HARNESS_SUBAGENT_OUTER_WINPID"); fi
+    else
+      sup+=(--bash "$BASH" --shim "$SCRIPT_DIR/exec_cli.sh")
+    fi
+    if [[ -n "$TIMEOUT" ]]; then sup+=(--timeout "$TIMEOUT"); fi
+    if [[ -n "$MAX_SLOTS" ]]; then sup+=(--slot-key "$BACKEND" --max "$MAX_SLOTS" --slot-wait "$SLOT_WAIT")
+      sup+=(--cooloff-model "$MODEL")
+    fi
+    printf '%s\0' "${CMD[@]}" >"$RUN/cli-argv.nul"
+    "$PYTHON" "$SCRIPT_DIR/supervise.py" "${sup[@]}"
+  elif [[ "$out" == - ]]; then
+    "${CMD[@]}" < "$in" 2> "$ERR"
+  else
+    "${CMD[@]}" < "$in" > "$out" 2> "$ERR"
+  fi
+}
 cli_ec=0
 capture_ec=0
 case "$BACKEND" in
-  claude|cursor)
-    "${CMD[@]}" < "$PROMPT_FILE" > "$STDOUT" 2> "$ERR" || cli_ec=$?
+  claude)
+    run_cli "$PROMPT_FILE" "$RUN/claude.json" || cli_ec=$?
+    if [[ -e "$RUN/claude.json" ]]; then claude_text; fi
+    ;;
+  cursor)
+    run_cli "$PROMPT_FILE" "$STDOUT" || cli_ec=$?
     ;;
   grok|muse)
-    "${CMD[@]}" < /dev/null > "$STDOUT" 2> "$ERR" || cli_ec=$?
+    run_cli /dev/null "$STDOUT" || cli_ec=$?
     ;;
-  codex)
-    "${CMD[@]}" < "$PROMPT_FILE" 2> "$ERR" | session_data events 2>"$DIAG" && ps=("${PIPESTATUS[@]}") || ps=("${PIPESTATUS[@]}")
-    cli_ec="${ps[0]}"
-    capture_ec="${ps[1]}"
-    ;;
-  agy)
-    "${CMD[@]}" -p "$(cat "$PROMPT_FILE")" < /dev/null 2> "$ERR" | session_data events 2>"$DIAG" && ps=("${PIPESTATUS[@]}") || ps=("${PIPESTATUS[@]}")
+  codex|agy)
+    in=/dev/null
+    if [[ "$BACKEND" == codex ]]; then in="$PROMPT_FILE"; fi
+    run_cli "$in" - | session_data events 2>"$DIAG" && ps=("${PIPESTATUS[@]}") || ps=("${PIPESTATUS[@]}")
     cli_ec="${ps[0]}"
     capture_ec="${ps[1]}"
     ;;
 esac
+SUPERVISE_REASON=""
+if [[ -s "$RUN/supervise.json" ]]; then
+  SUPERVISE_REASON="$("$PYTHON" -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("reason", ""))' "$RUN/supervise.json" 2>/dev/null || true)"
+  SUPERVISE_REASON="${SUPERVISE_REASON%$'\r'}"
+fi
+if [[ "$SUPERVISE_REASON" == slot-error ]]; then
+  blocked_capture 'concurrency cap unavailable' "$MAX_VAR is set, but the slot files could not be locked; the CLI was not launched. See stderr."
+  runs_finish "$cli_ec" "$SUPERVISE_REASON"
+  exit 2
+fi
+if [[ "$SUPERVISE_REASON" == cooloff ]]; then
+  # Another run hit a limit while this one queued for a slot; runs.py writes the BLOCKED result.
+  runs_finish "$cli_ec" "$SUPERVISE_REASON"
+  exit 75
+fi
+if [[ "$SUPERVISE_REASON" == slot-timeout ]]; then
+  blocked_capture 'no concurrency slot' "All $MAX_SLOTS $MAX_VAR slots stayed busy for ${SLOT_WAIT}s; the CLI was not launched. Wait for running $BACKEND spawns, then spawn again."
+  runs_finish "$cli_ec" "$SUPERVISE_REASON"
+  exit 75
+fi
 handoff_failed=0
 if [[ -n "$MUSE_REPORT" && -s "$MUSE_REPORT" ]]; then
   # Publish only a complete copy; delete the source only after that.
@@ -462,23 +586,28 @@ if [[ "$handoff_failed" -eq 1 ]]; then
   blocked_capture 'report hand-off failed' "The child's report stays at $MUSE_REPORT." || true
   if [[ "$cli_ec" -eq 0 ]]; then cli_ec=2; fi
 fi
+STOPPED=0
+if [[ "$SUPERVISE_REASON" == timeout || "$SUPERVISE_REASON" == cancelled ]]; then STOPPED=1; fi
 if [[ "$capture_ec" -ne 0 ]]; then
-  if ! grep -qx 'usage-limit' "$STATUS"; then
+  if [[ "$STOPPED" -eq 0 ]] && ! grep -qx 'usage-limit' "$STATUS"; then
     blocked_capture 'session capture failed' "$(cat "$DIAG")"
   fi
   if [[ "$cli_ec" -eq 0 ]]; then cli_ec="$capture_ec"; fi
-elif [[ -n "$RESUME_ID" && "$cli_ec" -ne 0 ]] && ! grep -qx 'usage-limit' "$STATUS"; then
+elif [[ "$STOPPED" -eq 0 && -n "$RESUME_ID" && "$cli_ec" -ne 0 ]] && ! grep -qx 'usage-limit' "$STATUS"; then
   blocked_capture 'exact resume failed' "CLI exit $cli_ec. $(cat "$ERR") Read preserved stdout.md/events.jsonl and the prior checkpoint; no fresh-thread fallback was launched."
 fi
 # After every blocked_capture, which rewrites last.md.
 warn_untrusted
-if [[ "$LIMIT_RETRY" -eq 0 ]] && grep -qx 'usage-limit' "$STATUS" && [[ -s "$RUN/session-id" && -s "$RUN/session.json" ]]; then
+runs_finish "$cli_ec" "$SUPERVISE_REASON"
+# A run the supervisor stopped (timeout, cancel) never waits for a limit reset.
+if [[ "$LIMIT_RETRY" -eq 0 && ( -z "$SUPERVISE_REASON" || "$SUPERVISE_REASON" == exit ) ]] && grep -qx 'usage-limit' "$STATUS" && [[ -s "$RUN/session-id" && -s "$RUN/session.json" ]]; then
   decision="$("$PYTHON" "$REG" limit "$LAST" "$STDOUT" "$ERR" "$PROVIDER_ERRORS" 2>/dev/null || true)"
   case "$decision" in
     wait\ *)
       secs="${decision#wait }"
       sid="$(tr -d '\r\n' < "$RUN/session-id")"
       attempt="$(mktemp -d "${TMPDIR:-/tmp}/harness-subagent-wait.XXXXXX")"
+      if [[ -f "$RUN/git-status-before.txt" ]]; then cp -f "$RUN/git-status-before.txt" "$attempt/"; fi
       cp "$RUN/session-id" "$RUN/session.json" "$attempt/"
       cat >"$attempt/brief.md" <<EOF
 # YOU ARE THE WORKER. DO NOT SPAWN.
@@ -496,12 +625,27 @@ Finish the original task. Write the report where the line below says, before you
 EOF
       echo "spawn.sh: usage limit, waiting ${secs}s then resuming ${sid}" >&2
       sleep "$secs"
+      # Another run may have pushed this model's cool-off later while we slept: honour it.
+      left="$("$PYTHON" "$RUNS" cooloff-left --backend "$BACKEND" --model "$MODEL" 2>/dev/null || echo 0)"
+      left="${left%$'\r'}"
+      # One 24-hour budget for the whole wait; beyond it the resume meets the cool-off and stops.
+      if [[ "$left" =~ ^[0-9]+$ && "$left" -gt 0 && $((secs + left)) -le 86400 ]]; then
+        echo "spawn.sh: cool-off extended, waiting ${left}s more" >&2
+        sleep "$left"
+      fi
       set +e
       retry_args=(--backend "$BACKEND" --model "$MODEL" --project "$PROJECT" --run "$attempt"
         --resume-id "$sid" --limit-retry)
       if [[ -n "$EFFORT" ]]; then retry_args+=(--effort "$EFFORT"); fi
       if [[ "$TRUST" -eq 1 ]]; then retry_args+=(--trust-project); fi
-      env -u HARNESS_SUBAGENT_RUN "$0" "${retry_args[@]}"
+      if [[ "$READ_ONLY" -eq 1 ]]; then retry_args+=(--read-only); fi
+      if [[ -n "$TAG" ]]; then retry_args+=(--tag "$TAG"); fi
+      if [[ -n "$LOOP" ]]; then retry_args+=(--loop "$LOOP"); fi
+      if [[ -n "$ROUND" ]]; then retry_args+=(--round "$ROUND"); fi
+      if [[ -n "$TIMEOUT" ]]; then retry_args+=(--timeout "$TIMEOUT"); fi
+      outer_winpid=""
+      if [[ -r "/proc/$$/winpid" ]]; then outer_winpid="$(cat "/proc/$$/winpid")"; fi
+      env -u HARNESS_SUBAGENT_RUN HARNESS_SUBAGENT_OUTER_PID="$$" HARNESS_SUBAGENT_OUTER_WINPID="$outer_winpid" "$BASH" "$SCRIPT_DIR/spawn.sh" "${retry_args[@]}"
       child_ec=$?
       set -e
       cp -f "$attempt/last.md" "$RUN/last.md" 2>/dev/null || true
@@ -509,6 +653,13 @@ EOF
       if [[ -s "$attempt/report.md" ]]; then cp -f "$attempt/report.md" "$RUN/report.md"; fi
       if [[ -s "$attempt/session-id" ]]; then cp -f "$attempt/session-id" "$RUN/session-id"; fi
       if [[ -s "$attempt/session.json" ]]; then cp -f "$attempt/session.json" "$RUN/session.json"; fi
+      if [[ -s "$attempt/status.json" ]]; then
+        cp -f "$attempt/status.json" "$RUN/status.json"
+      else
+        # The resume was refused before it had run state: record that, not the first limit.
+        "$PYTHON" "$RUNS" finish --run "$RUN" --exit "$child_ec" --reason resume-refused >/dev/null 2>&1 || true
+      fi
+      if command -v cygpath >/dev/null 2>&1; then attempt="$(cygpath -m "$attempt")"; fi
       printf '%s\n' "$attempt" >"$RUN/wait-run.txt"
       exit "$child_ec"
       ;;

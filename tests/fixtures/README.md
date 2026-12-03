@@ -1,0 +1,8 @@
+# Replay fixtures
+
+Real CLI output, sanitised (ids, paths and prose replaced). Stub CLIs in `tests/spawn_test.sh` replay them: `events.jsonl` or `stdout.md` on stdout, `stderr.log` on stderr, `exit` as the exit code.
+
+| Fixture | Recorded from | Expected class |
+|---|---|---|
+| `agy-429` | agy 1.5.x, plan quota hit by a parallel fan-out (2026-12-01) | `usage_limit`, reset in 10m46s |
+| `grok-denial` | grok 1.0.x headless, `--permission-mode auto`, blocked shell command (2026-12-01) | `permission_error` |

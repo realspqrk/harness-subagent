@@ -169,6 +169,16 @@ if [[ "$ec" -eq 2 && "$err" == *"nested spawn refused"* ]]; then ok "nested spaw
 
 # --- capture (stub CLIs on PATH) ---
 
+# Poll instead of fixed sleeps: slow CI runners start processes late.
+wait_for() {  # FILE [PATTERN]: until FILE exists (and holds PATTERN), at most 30 s
+  local i
+  for ((i = 0; i < 150; i++)); do
+    if [[ -e "$1" ]] && { [[ -z "${2-}" ]] || grep -q "$2" "$1"; }; then return 0; fi
+    sleep 0.2
+  done
+  return 1
+}
+
 STUBS="$(mktemp -d "${TMPDIR:-/tmp}/hs-stubs.XXXXXX")"
 WORK+=("$STUBS")
 # claude stub: prints $STUB_OUT; writes $STUB_REPORT to report.md in the --add-dir run dir.
@@ -178,6 +188,11 @@ run=""
 while [[ $# -gt 0 ]]; do [[ "$1" == --add-dir ]] && run="$2"; shift; done
 cat >/dev/null
 [[ -n "${STUB_REPORT-}" ]] && printf '%s\n' "$STUB_REPORT" >"$run/report.md"
+[[ -n "${STUB_TOUCH-}" ]] && : >"$STUB_TOUCH"
+# A native grandchild (Python, not bash), as a real CLI's node or helper process would be.
+if [[ -n "${STUB_MARK-}" ]]; then "$STUB_PYTHON" -c 'import sys, time; time.sleep(3); open(sys.argv[1], "w").close()' "$STUB_MARK" & fi
+[[ -n "${STUB_READY-}" ]] && : >"$STUB_READY"
+sleep "${STUB_SLEEP:-0}"
 printf '%s\n' "$STUB_OUT"
 SH
 # codex stub: emits JSONL with a thread id; writes the answer to the -o file.
@@ -190,7 +205,8 @@ cat >"$STUBS/codex" <<'SH'
 o=""
 while [[ $# -gt 0 ]]; do [[ "$1" == -o ]] && o="$2"; shift; done
 prompt="$(cat)"
-printf '%s\n' '{"type":"thread.started","thread_id":"0b7e7c6e-1f2a-4c3d-9e8f-123456789abc"}' '{"type":"turn.completed"}'
+printf '%s\n' '{"type":"thread.started","thread_id":"0b7e7c6e-1f2a-4c3d-9e8f-123456789abc"}' \
+  '{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":40,"output_tokens":7}}'
 if [[ -n "${STUB_NATIVE_REPORT-}" ]]; then
   sed -n 's/^Write report\.md to \(.*\) before you exit\..*/\1/p' <<<"$prompt" | tail -n 1 |
     "$STUB_PYTHON" -c 'import os, sys
@@ -219,14 +235,47 @@ esac
 [[ -n "${STUB_UNTRUSTED-}" ]] && echo "muse: warning: rules file at AGENTS.md exists, but the workspace is untrusted, so it is skipped for this session; restart with --trust-workspace to load project rules" >&2
 echo "Done."
 SH
-# grok stub: `inspect --json` reports $STUB_TRUSTED (default false); a run answers on stdout.
+# grok stub: `inspect --json` reports $STUB_TRUSTED (default false). A run waits
+# $STUB_SLEEP, then needs its --prompt-file (the copy parallel runs once raced on),
+# and replays $STUB_FIXTURE or answers on stdout.
 cat >"$STUBS/grok" <<'SH'
 #!/usr/bin/env bash
 if [[ "$1" == inspect ]]; then printf '{"projectTrusted": %s}
 ' "${STUB_TRUSTED:-false}"; exit 0; fi
+pf=""
+while [[ $# -gt 0 ]]; do [[ "$1" == --prompt-file ]] && pf="$2"; shift; done
+sleep "${STUB_SLEEP:-0}"
+[[ -s "$pf" ]] || { echo "Failed to read '$pf'" >&2; exit 1; }
+if [[ -n "${STUB_FIXTURE-}" ]]; then
+  cat "$STUB_FIXTURE/stdout.md"; cat "$STUB_FIXTURE/stderr.log" >&2; exit "$(cat "$STUB_FIXTURE/exit")"
+fi
 echo "VERDICT — GROK_OK"
 SH
-chmod +x "$STUBS/claude" "$STUBS/codex" "$STUBS/muse" "$STUBS/grok"
+# agy stub: replays $STUB_FIXTURE with the reset time swapped for $STUB_RESET.
+# With --conversation it acts as the resumed session: same id, a result, exit 0.
+cat >"$STUBS/agy" <<'SH'
+#!/usr/bin/env bash
+conv=""
+prompt=""
+while [[ $# -gt 0 ]]; do
+  [[ "$1" == --conversation ]] && conv="$2"
+  [[ "$1" == -p ]] && prompt="$2"
+  shift
+done
+[[ -n "${STUB_ARGV_OUT-}" ]] && printf '%s' "$prompt" >"$STUB_ARGV_OUT"
+if [[ -n "$conv" ]]; then
+  printf '{"event":"init","conversation_id":"%s"}\n' "$conv"
+  printf '%s\n' '{"event":"result","result":{"response":"VERDICT — RESUMED","num_turns":2,"usage":{"input_tokens":10,"output_tokens":5}}}'
+  exit 0
+fi
+cat "$STUB_FIXTURE/events.jsonl"
+sed "s/10m46s/${STUB_RESET:-10m46s}/g" "$STUB_FIXTURE/stderr.log" >&2
+[[ -n "${STUB_READY-}" ]] && : >"$STUB_READY"
+sleep "${STUB_SLEEP:-0}"
+exit "$(cat "$STUB_FIXTURE/exit")"
+SH
+chmod +x "$STUBS/claude" "$STUBS/codex" "$STUBS/muse" "$STUBS/grok" "$STUBS/agy"
+FIX="$ROOT/tests/fixtures"
 
 capture() {  # capture <stdout> <report or empty> <model>; sets $run
   new_run
@@ -341,6 +390,286 @@ else
   fail_msg "native report path (exit=$ec status=$(cat "$run/capture-status.txt" 2>/dev/null) last=$(head -c 200 "$run/last.md" 2>/dev/null) prompt=$(tail -n 1 "$run/prompt.md" 2>/dev/null))"
 fi
 
+# --- failure classes, cool-off, ledger (status.json, scripts/runs.py) ---
+
+# field <run> <dotted.key>: one value from status.json, "" when missing.
+field() {
+  "$PYTHON" - "$1/status.json" "$2" <<'PY'
+import json, sys
+try:
+    value = json.load(open(sys.argv[1], encoding="utf-8"))
+    for key in sys.argv[2].split("."):
+        value = value[key]
+except Exception:
+    value = ""
+print("" if value is None else str(value).lower() if isinstance(value, bool) else value)
+PY
+}
+cooloff_files() { ls "$HARNESS_SUBAGENT_STATE/cooloff" 2>/dev/null | grep -c '\.json$' || true; }
+
+# agy plan quota (2026-12-01): 429 on stderr was misread as no-verdict. --limit-retry
+# suppresses the wait here; the wait itself is tested below.
+new_run
+run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/agy-429" "$BASH_BIN" "$SPAWN" --backend agy --model quota-a --project "$ROOT" --run "$run" --limit-retry
+quota_run="$run"
+if [[ "$(cat "$run/capture-status.txt")" == usage-limit && "$(field "$run" failure_class)" == usage_limit \
+   && "$(field "$run" retryable)" == true && -n "$(field "$run" reset_at)" && "$(cooloff_files)" == 1 ]]; then
+  ok "agy 429 fixture: usage_limit with reset_at, and a cool-off file"
+else
+  fail_msg "agy 429 (exit=$ec status=$(cat "$run/capture-status.txt" 2>/dev/null) json=$(cat "$run/status.json" 2>/dev/null) err=$err)"
+fi
+
+# The same CLI and model then fails fast without launching (exit 75), not probing the quota.
+new_run
+start_s=$SECONDS
+run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/agy-429" "$BASH_BIN" "$SPAWN" --backend agy --model quota-a --project "$ROOT" --run "$run"
+if [[ "$ec" -eq 75 && $((SECONDS - start_s)) -le 5 && ! -e "$run/events.jsonl" && "$(field "$run" cooloff)" == true \
+   && "$(head -n 1 "$run/last.md")" == *"BLOCKED: usage/rate limit"* && "$err" == *"cooling off until"* ]]; then
+  ok "cool-off: a second spawn of that CLI and model exits 75 before launch"
+else
+  fail_msg "cool-off (exit=$ec last=$(head -c 300 "$run/last.md" 2>/dev/null) err=$err)"
+fi
+
+# A cool-off past its reset is ignored.
+"$PYTHON" - "$HARNESS_SUBAGENT_STATE/cooloff" <<'PY'
+import json, pathlib, sys
+for path in pathlib.Path(sys.argv[1]).glob("*.json"):
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["reset_epoch"] = 1
+    path.write_text(json.dumps(data), encoding="utf-8")
+PY
+new_run
+run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/agy-429" "$BASH_BIN" "$SPAWN" --backend agy --model quota-a --project "$ROOT" --run "$run" --limit-retry
+if [[ "$ec" -ne 75 && -s "$run/events.jsonl" ]]; then ok "cool-off: an expired cool-off is ignored"; else fail_msg "expired cool-off (exit=$ec err=$err)"; fi
+
+# With a saved session, a short reset waits once and resumes that same conversation.
+new_run
+run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/agy-429" STUB_RESET=1s HARNESS_SUBAGENT_WAIT_BUFFER=0 "$BASH_BIN" "$SPAWN" --backend agy --model quota-b --project "$ROOT" --run "$run" --loop L1 --round 3
+if [[ "$ec" -eq 0 && "$(cat "$run/capture-status.txt")" == ok && "$(head -n 1 "$run/last.md")" == "VERDICT — RESUMED" \
+   && "$err" == *"waiting 1s then resuming 11111111-2222-4333-8444-555555555555"* && "$(field "$run" resumed)" == true \
+   && "$(field "$run" tokens.input)" == 10 ]]; then
+  ok "agy 429 with a saved session: waits once, resumes the same conversation"
+else
+  fail_msg "agy wait (exit=$ec status=$(cat "$run/capture-status.txt" 2>/dev/null) last=$(head -c 200 "$run/last.md" 2>/dev/null) err=$err)"
+fi
+
+# Grok headless denial (19 of 49 runs): steer with a prompt footer, classify, and tell the parent to resume.
+proj="$(mktemp -d "${TMPDIR:-/tmp}/hs-proj.XXXXXX")"
+WORK+=("$proj")
+new_run
+run_cmd env PATH="$STUBS:$PATH" STUB_TRUSTED=true STUB_FIXTURE="$FIX/grok-denial" "$BASH_BIN" "$SPAWN" --model "Grok 4.7" --project "$proj" --run "$run"
+if [[ "$(cat "$run/capture-status.txt")" == no-verdict && "$(field "$run" failure_class)" == permission_error \
+   && "$(cat "$run/last.md")" == *"WARNING (spawn.sh): failure class permission_error"*"--resume-id"* \
+   && "$(cat "$run/prompt.md")" == *"headless"*"file tools"* ]]; then
+  ok "grok denial fixture: permission_error, resume hint, file-tool footer"
+else
+  fail_msg "grok denial (status=$(cat "$run/capture-status.txt" 2>/dev/null) json=$(cat "$run/status.json" 2>/dev/null) last=$(cat "$run/last.md" 2>/dev/null))"
+fi
+
+# Two grok runs in one project at once each keep their own prompt copy (2026-12-01 race).
+new_run; run_a="$run"; new_run; run_b="$run"
+env PATH="$STUBS:$PATH" STUB_TRUSTED=true STUB_SLEEP=1 "$BASH_BIN" "$SPAWN" --model "Grok 4.7" --project "$proj" --run "$run_a" >/dev/null 2>&1 & pid_a=$!
+sleep 0.3
+env PATH="$STUBS:$PATH" STUB_TRUSTED=true STUB_SLEEP=0 "$BASH_BIN" "$SPAWN" --model "Grok 4.7" --project "$proj" --run "$run_b" >/dev/null 2>&1 && ec_b=0 || ec_b=$?
+wait "$pid_a" && ec_a=0 || ec_a=$?
+if [[ "$ec_a" -eq 0 && "$ec_b" -eq 0 && "$(cat "$run_a/capture-status.txt")" == ok && "$(cat "$run_b/capture-status.txt")" == ok \
+   && -z "$(ls -A "$proj" | grep harness-subagent-brief || true)" ]]; then
+  ok "grok: parallel runs in one project use separate prompt copies"
+else
+  fail_msg "grok race (a=$ec_a b=$ec_b a_err=$(cat "$run_a/stderr.log" 2>/dev/null) b_err=$(cat "$run_b/stderr.log" 2>/dev/null))"
+fi
+
+# Claude prints JSON (--output-format json): .result is the answer, usage goes to status.json.
+capture '{"type":"result","is_error":false,"result":"VERDICT — JSON_OK\nbody","usage":{"input_tokens":12,"cache_read_input_tokens":3,"output_tokens":4},"total_cost_usd":0.0123}' '' Sonnet
+if [[ "$(cat "$run/capture-status.txt")" == ok && "$(head -n 1 "$run/last.md")" == "VERDICT — JSON_OK" \
+   && "$(field "$run" tokens.input)" == 12 && "$(field "$run" tokens.cached_input)" == 3 && "$(field "$run" tokens.cost_usd)" == 0.0123 ]]; then
+  ok "claude: JSON result captured, tokens and cost recorded"
+else
+  fail_msg "claude json (status=$(cat "$run/capture-status.txt" 2>/dev/null) last=$(head -c 200 "$run/last.md") json=$(cat "$run/status.json"))"
+fi
+
+capture '' '' Astra
+if [[ "$(field "$run" tokens.input)" == 100 && "$(field "$run" tokens.cached_input)" == 40 && "$(field "$run" tokens.output)" == 7 ]]; then
+  ok "codex: tokens from turn.completed usage"
+else
+  fail_msg "codex tokens (json=$(cat "$run/status.json"))"
+fi
+
+# Cited file:line that do not resolve are flagged; real ones, bare domains and URLs are not.
+capture $'VERDICT — CITES\nSee scripts/spawn.sh:3, scripts/spawn.sh:99999, nope/missing.py:4, example.com:443 and https://example.com/a.py:7.' '' Sonnet
+cites="$(cat "$run/last.md")"
+if [[ "$cites" == *"WARNING (spawn.sh): 2 cited file:line"*"scripts/spawn.sh:99999 (file has"*"nope/missing.py:4 (no such file)"* \
+   && "$cites" != *"spawn.sh:3 ("* && "$cites" != *"example.com:443 ("* && "$cites" != *"a.py:7 ("* ]]; then
+  ok "post-run: unresolvable file:line citations are flagged"
+else
+  fail_msg "citations (last=$cites)"
+fi
+
+# --read-only warns when the project's git status changed during the run.
+if has_bin git; then
+  gproj="$(mktemp -d "${TMPDIR:-/tmp}/hs-git.XXXXXX")"
+  WORK+=("$gproj")
+  git -C "$gproj" init -q
+  new_run
+  run_cmd env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — CLEAN' "$BASH_BIN" "$SPAWN" --model Sonnet --project "$gproj" --run "$run" --read-only
+  clean_last="$(cat "$run/last.md")"
+  new_run
+  run_cmd env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — TOUCHED' STUB_TOUCH=edited.txt "$BASH_BIN" "$SPAWN" --model Sonnet --project "$gproj" --run "$run" --read-only
+  if [[ "$clean_last" != *WARNING* && "$(cat "$run/last.md")" == *"--read-only run changed git status"*"edited.txt"* ]]; then
+    ok "--read-only: a changed git status is flagged"
+  else
+    fail_msg "read-only (clean=$clean_last touched=$(cat "$run/last.md"))"
+  fi
+else
+  skip "git not on PATH (--read-only)"
+fi
+
+new_run
+run_cmd "$BASH_BIN" "$SPAWN" --model Sonnet --tag 'two words' --project "$ROOT" --run "$run" --dry-run
+if [[ "$ec" -eq 2 && "$err" == *"invalid --tag"* ]]; then ok "--tag is a token"; else fail_msg "--tag (exit=$ec err=$err)"; fi
+
+# The local ledger feeds stats, loops and active.
+run_cmd "$PYTHON" "$ROOT/scripts/runs.py" stats --by backend
+stats="$out"
+run_cmd "$PYTHON" "$ROOT/scripts/runs.py" loops
+loops="$out"
+run_cmd "$PYTHON" "$ROOT/scripts/runs.py" active
+if [[ "$stats" == *$'\nagy\t'* && "$stats" == *"usage_limit="* && "$loops" == *$'L1\t3\t'* && "$ec" -eq 0 && "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" == 1 ]]; then
+  ok "ledger: stats by backend, rounds per loop, nothing left active"
+else
+  fail_msg "ledger (stats=$stats loops=$loops active=$out)"
+fi
+new_run
+run_cmd env HARNESS_SUBAGENT_LEDGER=0 PATH="$STUBS:$PATH" STUB_OUT='VERDICT — X' "$BASH_BIN" "$SPAWN" --model Sonnet --tag nolog --project "$ROOT" --run "$run"
+if ! grep -q '"nolog"' "$HARNESS_SUBAGENT_STATE/runs.jsonl" && [[ "$(field "$run" failure_class)" == none ]]; then
+  ok "ledger: HARNESS_SUBAGENT_LEDGER=0 keeps status.json but writes no ledger line"
+else
+  fail_msg "ledger opt-out"
+fi
+
+# --- supervisor: wall clock, cancellation, concurrency slots (scripts/supervise.py) ---
+
+# The claude stub can start a grandchild that writes $STUB_MARK after 3 s and then
+# sleep $STUB_SLEEP itself. A tree that was stopped never writes the mark.
+new_run
+mark="$run/grandchild-ran"
+run_cmd env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — LATE' STUB_SLEEP=20 STUB_MARK="$mark" STUB_PYTHON="$PYTHON" "$BASH_BIN" "$SPAWN" --model Sonnet --project "$ROOT" --run "$run" --timeout 1
+sleep 4
+if [[ "$ec" -eq 124 && ! -e "$mark" && "$(field "$run" failure_class)" == timeout \
+   && "$(cat "$run/last.md")" == *"WARNING (spawn.sh): failure class timeout"* ]]; then
+  ok "--timeout: exit 124, class timeout, the whole process tree is gone"
+else
+  fail_msg "timeout (exit=$ec mark=$([[ -e "$mark" ]] && echo present) json=$(cat "$run/status.json" 2>/dev/null) err=$err)"
+fi
+
+# The parent cancels the spawn by killing spawn.sh outright, so no trap can run. The
+# CLI tree must not live on (before v0.8 the native grandchild kept running on Git Bash).
+new_run
+mark="$run/grandchild-ran"
+env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — ORPHAN' STUB_SLEEP=20 STUB_MARK="$mark" STUB_PYTHON="$PYTHON" STUB_READY="$run/ready" HARNESS_SUBAGENT_SUPERVISE=1 \
+  "$BASH_BIN" "$SPAWN" --model Sonnet --project "$ROOT" --run "$run" >/dev/null 2>&1 & spawn_pid=$!
+started=0; wait_for "$run/ready" && started=1
+kill -KILL "$spawn_pid" 2>/dev/null || true
+wait "$spawn_pid" 2>/dev/null || true
+sleep 4
+if [[ "$started" -eq 1 && ! -e "$mark" ]]; then ok "cancel: killing spawn.sh ends the CLI's process tree"; else fail_msg "cancel (stub started=$started, grandchild outlived spawn.sh=$([[ -e "$mark" ]] && echo yes || echo no))"; fi
+
+# The supervisor hands argv over NUL-delimited, so agy's one-argument prompt arrives byte for byte.
+new_run 'Quote " glob *.md path /tmp/x C:\back\slash $HOME `tick` & | ; <>
+second line'
+argv_out="$run/argv-seen"
+run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/agy-429" STUB_ARGV_OUT="$argv_out" HARNESS_SUBAGENT_SUPERVISE=1 \
+  "$BASH_BIN" "$SPAWN" --backend agy --model argv-a --project "$ROOT" --run "$run" --limit-retry
+same="$("$PYTHON" - "$run/prompt.md" "$argv_out" <<'PY'
+import sys
+want = open(sys.argv[1], "rb").read().rstrip(b"\n")
+print(want == open(sys.argv[2], "rb").read())
+PY
+)"
+if [[ "$same" == True ]]; then ok "supervised agy: the prompt argument arrives byte for byte"; else fail_msg "argv identity (prompt=$(cat "$run/prompt.md") seen=$(cat "$argv_out" 2>/dev/null))"; fi
+
+# HARNESS_SUBAGENT_MAX_CLAUDE=1: a second run waits for the slot or gives up with exit 75.
+new_run; slot_a="$run"
+env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — A' STUB_SLEEP=6 STUB_READY="$slot_a/ready" HARNESS_SUBAGENT_MAX_CLAUDE=1 \
+  "$BASH_BIN" "$SPAWN" --model Sonnet --project "$ROOT" --run "$slot_a" >/dev/null 2>&1 & pid_a=$!
+wait_for "$slot_a/ready" || true
+new_run; slot_b="$run"
+run_cmd env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — B' HARNESS_SUBAGENT_MAX_CLAUDE=1 HARNESS_SUBAGENT_SLOT_WAIT=0 \
+  "$BASH_BIN" "$SPAWN" --model Sonnet --project "$ROOT" --run "$slot_b"
+ec_b=$ec; err_b=$err
+new_run; slot_c="$run"
+run_cmd env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — C' HARNESS_SUBAGENT_MAX_CLAUDE=1 HARNESS_SUBAGENT_SLOT_WAIT=30 \
+  "$BASH_BIN" "$SPAWN" --model Sonnet --project "$ROOT" --run "$slot_c"
+wait "$pid_a" && ec_a=0 || ec_a=$?
+waited="$("$PYTHON" -c 'import json, sys; print(json.load(open(sys.argv[1]))["slot_wait_s"])' "$slot_c/supervise.json" 2>/dev/null || echo 0)"
+if [[ "$ec_a" -eq 0 && "$ec_b" -eq 75 && "$(field "$slot_b" failure_class)" == slot_timeout \
+   && "$(head -n 1 "$slot_b/last.md")" == *"no concurrency slot"* && "$ec" -eq 0 \
+   && "$(head -n 1 "$slot_c/last.md")" == "VERDICT — C" && "${waited%%.*}" -ge 1 ]]; then
+  ok "MAX_CLAUDE=1: the second run gives up (75), the third waits for the slot"
+else
+  fail_msg "slots (a=$ec_a b=$ec_b b_err=$err_b c=$ec waited=$waited c_last=$(head -c 200 "$slot_c/last.md"))"
+fi
+
+# A run queued for a slot re-checks the cool-off once it holds the slot: the run ahead of it
+# may have hit the limit while it waited.
+new_run; slot_a="$run"
+env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — A' STUB_SLEEP=4 STUB_READY="$slot_a/ready" HARNESS_SUBAGENT_MAX_CLAUDE=1 \
+  "$BASH_BIN" "$SPAWN" --model Sonnet --project "$ROOT" --run "$slot_a" >/dev/null 2>&1 & pid_a=$!
+wait_for "$slot_a/ready" || true
+new_run
+(wait_for "$run/status.json" running && "$PYTHON" -c 'import sys, time; sys.path.insert(0, sys.argv[1]); import runs; runs.set_cooloff("claude", "claude-sonnet-5-5", time.time() + 600, "test", "slot-a")' "$ROOT/scripts") &
+run_cmd env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — Q' HARNESS_SUBAGENT_MAX_CLAUDE=1 HARNESS_SUBAGENT_SLOT_WAIT=30 \
+  "$BASH_BIN" "$SPAWN" --model Sonnet --project "$ROOT" --run "$run"
+wait "$pid_a" || true
+if [[ "$ec" -eq 75 && "$(field "$run" failure_class)" == usage_limit && "$(field "$run" supervise_reason)" == cooloff \
+   && "$(head -n 1 "$run/last.md")" == *"BLOCKED: usage/rate limit"* && ! -e "$run/claude.json" ]]; then
+  ok "MAX_CLAUDE=1: a queued run re-checks the cool-off before launch"
+else
+  fail_msg "queued cool-off (exit=$ec json=$(cat "$run/status.json" 2>/dev/null) last=$(head -c 200 "$run/last.md" 2>/dev/null))"
+fi
+rm -f "$HARNESS_SUBAGENT_STATE"/cooloff/claude--*
+
+# The real order: A hits a 429 and frees its slot before runs.py records the cool-off.
+# B, queued behind it, must wait for A to finish and then not launch.
+new_run; slot_a="$run"
+env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/agy-429" STUB_SLEEP=3 STUB_READY="$slot_a/ready" HARNESS_SUBAGENT_MAX_AGY=1 \
+  "$BASH_BIN" "$SPAWN" --backend agy --model handoff-a --project "$ROOT" --run "$slot_a" --limit-retry >/dev/null 2>&1 & pid_a=$!
+wait_for "$slot_a/ready" || true
+new_run
+run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/agy-429" HARNESS_SUBAGENT_MAX_AGY=1 HARNESS_SUBAGENT_SLOT_WAIT=30 \
+  "$BASH_BIN" "$SPAWN" --backend agy --model handoff-a --project "$ROOT" --run "$run" --limit-retry
+wait "$pid_a" || true
+if [[ "$ec" -eq 75 && "$(field "$run" supervise_reason)" == cooloff && ! -s "$run/events.jsonl" ]]; then
+  ok "MAX_AGY=1: a queued run waits for the previous holder's cool-off, then does not launch"
+else
+  fail_msg "slot hand-off (exit=$ec reason=$(field "$run" supervise_reason) events=$(wc -c <"$run/events.jsonl" 2>/dev/null))"
+fi
+rm -f "$HARNESS_SUBAGENT_STATE"/cooloff/agy--handoff*
+
+# agy effort-suffixed ids share one cool-off with the base id: one quota.
+same_key="$("$PYTHON" -c 'import sys; sys.path.insert(0, sys.argv[1]); import runs; print(runs.cooloff_path("agy", "gemini-4-neon-high") == runs.cooloff_path("agy", "gemini-4-neon"))' "$ROOT/scripts")"
+if [[ "$same_key" == True ]]; then ok "agy cool-off key ignores the effort suffix"; else fail_msg "agy cool-off key ($same_key)"; fi
+
+# agy stops itself at --print-timeout; a longer --timeout lifts it.
+new_run
+run_cmd "$BASH_BIN" "$SPAWN" --backend agy --model gemini-4-neon --project "$ROOT" --run "$run" --timeout 1800 --dry-run
+if [[ "$out" == *"--print-timeout 31m"* ]]; then ok "agy: --timeout 1800 lifts --print-timeout to 31m"; else fail_msg "agy print-timeout (out=$out)"; fi
+
+# A run waiting out a usage limit holds no slot, so a cap of 1 cannot deadlock its resume.
+new_run; wait_run="$run"
+env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/agy-429" STUB_RESET=3s HARNESS_SUBAGENT_WAIT_BUFFER=0 HARNESS_SUBAGENT_MAX_AGY=1 \
+  "$BASH_BIN" "$SPAWN" --backend agy --model quota-c --project "$ROOT" --run "$wait_run" --timeout 2 >/dev/null 2>"$wait_run/bg.err" & pid_w=$!
+wait_for "$wait_run/bg.err" "usage limit, waiting" || true
+new_run
+run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/agy-429" HARNESS_SUBAGENT_MAX_AGY=1 HARNESS_SUBAGENT_SLOT_WAIT=0 \
+  "$BASH_BIN" "$SPAWN" --backend agy --model quota-d --project "$ROOT" --run "$run" --limit-retry
+wait "$pid_w" && ec_w=0 || ec_w=$?
+if [[ "$ec" -ne 75 && "$ec_w" -eq 0 && "$(head -n 1 "$wait_run/last.md")" == "VERDICT — RESUMED" ]]; then
+  ok "MAX_AGY=1: the slot is free during a limit wait; the resume runs; --timeout is per launch"
+else
+  fail_msg "slot during limit wait (other=$ec waiter=$ec_w last=$(head -c 200 "$wait_run/last.md" 2>/dev/null))"
+fi
+
 # --- health (stub CLIs; POSIX Python only, Windows Python cannot exec bash stubs) ---
 
 if [[ "$("$PYTHON" -c 'import os; print(os.name)')" == nt ]]; then
@@ -395,5 +724,148 @@ got="$(printf 'Rate limited. Try again in 20 minutes
 429 Too Many Requests
 ' | "$PYTHON" "$REG" limit --now 2026-09-22T12:00:00)"
 if [[ "$got" == "wait 1215" ]]; then ok "limit: next log line is not a duration unit"; else fail_msg "limit: multiline got '$got', want 'wait 1215'"; fi
+
+
+# --- classification and post-run checks (unit level) ---
+
+classes="$("$PYTHON" - "$ROOT/scripts" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import harness_registry as reg
+cases = [
+    ('{"type":"error","error":{"type":"rate_limit_error","message":"Too fast"}}', "usage_limit"),
+    ('{"error":{"code":"usage_limit_reached"}}', "usage_limit"),
+    ("Weekly limit reached, resets in 3 days", "usage_limit"),
+    ("You have hit your weekly limit", "usage_limit"),
+    ("HTTP/2 502 Bad Gateway from upstream", "provider_error"),
+    ("status_code=503", "provider_error"),
+    ("The report was written to report.md", "no_verdict"),
+]
+print(" ".join("%s" % (reg.classify("no-verdict", text) == want) for text, want in cases))
+PY
+)"
+if [[ "$classes" != *False* ]]; then ok "classify: API rate-limit JSON, weekly limits, HTTP/2 5xx"; else fail_msg "classify cases ($classes)"; fi
+
+cites="$("$PYTHON" - "$ROOT/scripts" "$ROOT" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import runs
+report = ("See ssh://git@github.com/org/repo.git:22 and https://registry.example.com/app.v2:8080, "
+          "diff hunk a/scripts/spawn.sh:3, (scripts/spawn.sh:3), [scripts/spawn.sh:4], [link](scripts/spawn.sh:5), "
+          "and scripts/spawn.sh:10-5.")
+print(runs.bad_citations(report, Path(sys.argv[2])))
+PY
+)"
+if [[ "$cites" == "['scripts/spawn.sh:10 (lines 10-5 not in file)']" || ( "$cites" == *"spawn.sh:10"* && "$cites" != *"repo.git"* && "$cites" != *"app.v2"* && "$cites" != *"a/scripts"* && "$cites" != *"(scripts"* && "$cites" != *"[scripts"* && "$cites" != *"](scripts"* ) ]]; then
+  ok "citations: URLs and diff prefixes pass, an inverted range is flagged"
+else
+  fail_msg "citations ($cites)"
+fi
+
+# The CLI's stderr outranks the report's prose: a denial is not a rate limit.
+new_run
+mkdir -p "$run/fx"
+printf 'Review: the rate limit handler in api.ts looks fine.\n' >"$run/fx/stdout.md"
+printf 'permission required: Execute New-Item (headless run cannot ask for approval)\n' >"$run/fx/stderr.log"
+printf '0' >"$run/fx/exit"
+run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$run/fx" "$BASH_BIN" "$SPAWN" --model "Grok 4.7" --effort high --project "$ROOT" --run "$run"
+if [[ "$(field "$run" failure_class)" == permission_error ]]; then ok "classify: stderr denial wins over rate-limit prose in the report"; else fail_msg "stderr first (class=$(field "$run" failure_class) err=$err)"; fi
+
+# The handshake shim never starts the CLI without "go" (supervisor died first).
+shim_mark="$(mktemp -u "${TMPDIR:-/tmp}/hs-shim.XXXXXX")"
+WORK+=("$shim_mark")
+printf '%s\0' touch "$shim_mark" >"$run/argv.nul"
+set +e
+"$BASH_BIN" "$ROOT/scripts/exec_cli.sh" "$run/argv.nul" "" </dev/null
+shim_ec=$?
+set -e
+if [[ "$shim_ec" -eq 143 && ! -e "$shim_mark" ]]; then ok "exec_cli.sh: EOF instead of go does not start the CLI"; else fail_msg "shim EOF (ec=$shim_ec)"; fi
+
+# A timeout on a resumed run stays a timeout, not "exact resume failed".
+new_run; seed="$run"
+run_cmd env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — seed' "$BASH_BIN" "$SPAWN" --model Sonnet --project "$ROOT" --run "$seed"
+claude_sid="$(cat "$seed/session-id")"
+new_run
+cp "$seed/session-id" "$seed/session.json" "$run/"
+run_cmd env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — late' STUB_SLEEP=20 "$BASH_BIN" "$SPAWN" --model Sonnet --project "$ROOT" --run "$run" \
+  --resume-id "$claude_sid" --timeout 2
+if [[ "$ec" -eq 124 && "$(field "$run" failure_class)" == timeout && "$(cat "$run/last.md" 2>/dev/null)" != *"exact resume failed"* ]]; then
+  ok "--timeout on a resumed run is reported as timeout"
+else
+  fail_msg "resume timeout (exit=$ec class=$(field "$run" failure_class) last=$(head -c 200 "$run/last.md" 2>/dev/null))"
+fi
+
+# A limit wait honours a cool-off that another run pushed later while it slept.
+new_run; ext_run="$run"
+(wait_for "$ext_run/bg.err" "usage limit, waiting" && "$PYTHON" -c 'import sys, time; sys.path.insert(0, sys.argv[1]); import runs; runs.set_cooloff("agy", "quota-r", time.time() + 4, "test", "peer")' "$ROOT/scripts") &
+ext_start=$SECONDS
+env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/agy-429" STUB_RESET=1s HARNESS_SUBAGENT_WAIT_BUFFER=0 \
+  "$BASH_BIN" "$SPAWN" --backend agy --model quota-r --project "$ROOT" --run "$ext_run" >/dev/null 2>"$ext_run/bg.err" && ec=0 || ec=$?
+if [[ "$ec" -eq 0 && "$(head -n 1 "$ext_run/last.md")" == "VERDICT — RESUMED" && "$(cat "$ext_run/bg.err")" == *"cool-off extended"* \
+   && $((SECONDS - ext_start)) -ge 3 ]]; then
+  ok "limit wait: an extended cool-off is waited out before the resume"
+else
+  fail_msg "extended cool-off (exit=$ec err=$(cat "$ext_run/bg.err") last=$(head -c 200 "$ext_run/last.md" 2>/dev/null))"
+fi
+if [[ "$(cat "$ext_run/wait-run.txt")" != /tmp/* || -z "$(command -v cygpath)" ]]; then ok "wait-run.txt holds a native path"; else fail_msg "wait-run.txt ($(cat "$ext_run/wait-run.txt"))"; fi
+
+# A permission failure without a resumable session says to spawn fresh.
+new_run
+mkdir -p "$run/fx"
+printf 'partial\n' >"$run/fx/stdout.md"
+printf 'permission required: Execute rm (headless run cannot ask for approval)\n' >"$run/fx/stderr.log"
+printf '0' >"$run/fx/exit"
+run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$run/fx" "$BASH_BIN" "$SPAWN" --model "Grok 4.7" --effort high --project "$ROOT" --run "$run"
+can_resume="$("$PYTHON" -c 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import runs; print(runs.resumable(Path(sys.argv[2])))' "$ROOT/scripts" "$run")"
+want_hint="spawn fresh"; [[ "$can_resume" == True ]] && want_hint="Resume this session with --resume-id"
+rm -f "$run/session-id"
+if [[ "$(field "$run" failure_class)" == permission_error && "$(cat "$run/last.md")" == *"$want_hint"*    && "$("$PYTHON" -c 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import runs; print(runs.resumable(Path(sys.argv[2])))' "$ROOT/scripts" "$run")" == False ]]; then
+  ok "permission hint follows the checkpoint"
+else
+  fail_msg "permission hint (last=$(tail -c 300 "$run/last.md"))"
+fi
+rm -f "$HARNESS_SUBAGENT_STATE"/cooloff/agy--quota-r*
+
+got="$(HARNESS_SUBAGENT_WAIT_BUFFER=0 "$PYTHON" -c 'import sys; sys.path.insert(0, sys.argv[1]); import harness_registry as reg; from datetime import datetime; print(reg.limit_decision("Rate limited. Try again at 2026-09-22T12:00:03", datetime(2026, 9, 22, 12, 0, 0, 200000)))' "$ROOT/scripts")"
+if [[ "$got" == "wait 3" ]]; then ok "limit: a fractional wait rounds up, never waking before the reset"; else fail_msg "limit ceil (got '$got')"; fi
+
+
+# A waiter cancelled during the slot hand-off leaves the previous holder as the dependency.
+chain="$("$PYTHON" - "$ROOT/scripts" <<'PY'
+import json, sys, tempfile
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import supervise
+d = Path(tempfile.mkdtemp())
+a, b = d / "a", d / "b"
+a.mkdir(); b.mkdir()
+(a / "status.json").write_text(json.dumps({"state": "running"}), encoding="utf-8")
+owner = d / "slot-0.owner"
+owner.write_text(str(a) + "\n", encoding="utf-8")
+supervise.cancelled = True
+supervise.wait_previous_holder(owner, b, lambda: True, limit=1)
+kept = owner.read_text(encoding="utf-8").strip() == str(a)
+supervise.cancelled = False
+(a / "status.json").write_text(json.dumps({"state": "finished"}), encoding="utf-8")
+supervise.wait_previous_holder(owner, b, lambda: True, limit=1)
+print(kept, owner.read_text(encoding="utf-8").strip() == str(b))
+PY
+)"
+if [[ "$chain" == "True True" ]]; then ok "slot owner: claimed only after the hand-off, never by a cancelled waiter"; else fail_msg "slot owner chain ($chain)"; fi
+
+# A checkpoint that is valid JSON but not an object is simply not resumable.
+nullck="$("$PYTHON" - "$ROOT/scripts" <<'PY'
+import sys, tempfile
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import runs
+d = Path(tempfile.mkdtemp())
+(d / "session.json").write_text("null", encoding="utf-8")
+(d / "session-id").write_text("x\n", encoding="utf-8")
+print(runs.resumable(d))
+PY
+)"
+if [[ "$nullck" == False ]]; then ok "resumable: a non-object session.json is not resumable"; else fail_msg "resumable null ($nullck)"; fi
 
 finish
