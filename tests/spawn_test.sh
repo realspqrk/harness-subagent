@@ -37,7 +37,9 @@ Wonder Full|muse muse-wonder-full-1.0
 Spark|muse muse-spark-1.3
 Spark 1.2|muse muse-spark-1.2
 Ember|muse muse-ember-1.1
+Muse Ember|muse muse-ember-1.1
 Ember 1.0|muse muse-ember-1.0
+Muse Ember 1.0|muse muse-ember-1.0
 Neon|agy gemini-4-neon
 Gemini 4 Hydrogen|agy gemini-4-hydrogen
 Argon|agy gemini-4-argon
