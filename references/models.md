@@ -120,8 +120,8 @@ Published scores. These are not one shared test.
 | GPT-6.3 Astra | Vals Index | 68.0% | high |
 | GPT-6.3 Astra | Vals Index | 66.1% | medium |
 | GPT-6.3 Astra | Vals Index | 56.3% | low |
-| GPT-6.3 Astra | FrontierCode 2.0 (Artificial Analysis, Codex harness) | 45 | max |
-| GPT-6.3 Astra | Terminal-Bench-Science (Artificial Analysis) | 83% | max |
+| GPT-6.3 Astra | FrontierCode-AA 2.0 (Codex harness) | 45 | max |
+| GPT-6.3 Astra | Terminal-Bench-Science 0.1 (Artificial Analysis) | 83% | max |
 | GPT-6.2 Astra | Terminal-Bench 4.0 (Vals run) | 63.13% | max |
 | GPT-6.2 Sol | Terminal-Bench 4.0 (Vals run) | 60.61% | max |
 | GPT-6.2 Astra | Vibe Code Bench 1-100 v1.1 (Vals) | 55.16% | max |
@@ -210,8 +210,8 @@ Published scores that name an effort. These are not one shared test.
 | Muse Wonder | CursorBench 4.0 | 46.1% | high |
 | Muse Wonder | CursorBench 4.0 | 45.2% | medium |
 | Muse Wonder | CursorBench 4.0 | 41.7% | low |
-| Muse Ember 1.1 | Terminal-Bench 4.1-AA | 54.0% | max |
-| Muse Ember 1.0 | Terminal-Bench 4.1-AA | 41.9% | max |
+| Muse Ember 1.1 | Terminal-Bench 4.1-AA | 54.0% | max, mini-swe-agent harness |
+| Muse Ember 1.0 | Terminal-Bench 4.1-AA | 41.9% | max, mini-swe-agent harness |
 | Muse Ember 1.0 | Terminal-Bench 4.0 (Artificial Analysis run) | 40.9% | max, mini-swe-agent harness |
 | Muse Ember 1.0 | FrontierCode 2.0 (Artificial Analysis run) | 27.2% | max |
 | Spark 1.3 | DeepSWE v1.1 | 75.4% | max, mini-swe-agent harness |
