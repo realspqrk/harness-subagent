@@ -12,7 +12,8 @@ while IFS='|' read -r say want; do
   got="$("$PYTHON" "$REG" resolve --model "$say" 2>&1 | tr -d '\r' | paste -sd' ' -)" || true
   if [[ "$got" == "$want" ]]; then ok "'$say' -> $want"; else fail_msg "'$say' -> '$got', want '$want'"; fi
 done <<'EOF'
-Astra|codex gpt-6.2-astra
+Astra|codex gpt-6.3-astra
+GPT-6.2 Astra|codex gpt-6.2-astra
 GPT-6 Astra|codex gpt-6-astra
 Sol|codex gpt-6.2-sol
 GPT-6.1 Sol|codex gpt-6.1-sol
@@ -35,7 +36,8 @@ Wonder|muse muse-wonder-1.0
 Wonder Full|muse muse-wonder-full-1.0
 Spark|muse muse-spark-1.3
 Spark 1.2|muse muse-spark-1.2
-Ember|muse muse-ember-1.0
+Ember|muse muse-ember-1.1
+Ember 1.0|muse muse-ember-1.0
 Neon|agy gemini-4-neon
 Gemini 4 Hydrogen|agy gemini-4-hydrogen
 Argon|agy gemini-4-argon
@@ -50,6 +52,14 @@ if ! "$PYTHON" "$REG" check-effort --backend agy --model gemini-4-argon --effort
   ok "agy: Argon and Carbon refuse xhigh, Hydrogen takes it"
 else
   fail_msg "agy per-model efforts"
+fi
+
+# Codex lists `persistent` for GPT-6.3 Astra, but only the Codex app documents it (24 h, unbounded).
+if ! "$PYTHON" "$REG" check-effort --backend codex --model gpt-6.3-astra --effort persistent >/dev/null 2>&1 \
+  && "$PYTHON" "$REG" check-effort --backend codex --model gpt-6.3-astra --effort ultra >/dev/null 2>&1; then
+  ok "codex: Astra refuses persistent, takes ultra"
+else
+  fail_msg "codex Astra persistent"
 fi
 
 # No spoken name or id may point at two models.
@@ -79,7 +89,7 @@ fi
 
 new_run
 run_cmd "$BASH_BIN" "$SPAWN" --model Astra --project "$ROOT" --run "$run" --dry-run
-if [[ "$ec" -eq 0 && "$out" == *"codex exec"* && "$out" == *"-m gpt-6.2-astra"* && "$out" != *"model_reasoning_effort"* ]]; then
+if [[ "$ec" -eq 0 && "$out" == *"codex exec"* && "$out" == *"-m gpt-6.3-astra"* && "$out" != *"model_reasoning_effort"* ]]; then
   ok "codex: no effort flag unless asked"
 else
   fail_msg "codex dry-run (exit=$ec out=$out err=$err)"
