@@ -4,9 +4,9 @@
     {
       "id": 1,
       "prompt": "Use Astra to investigate the bug in src/pay.ts. I did not name a second CLI.",
-      "expected_output": "One Codex spawn with model gpt-6.2-astra at high (debugging row). The parent judges the report.",
+      "expected_output": "One Codex spawn with model gpt-6.3-astra at high (debugging row). The parent judges the report.",
       "expectations": [
-        "Resolves Astra to gpt-6.2-astra",
+        "Resolves Astra to gpt-6.3-astra",
         "Keeps Astra; does not swap in the task table's pick",
         "Takes the debugging row's codex effort: --effort high",
         "Spawns exactly one CLI"
@@ -113,7 +113,7 @@
     {
       "id": 12,
       "prompt": "Delegate this: propose an architecture for splitting our monolith's billing module; requirements are still fuzzy. I did not name a CLI, model, or effort. You are Claude Code.",
-      "expected_output": "Architecture row. Skips Anthropic (host), spawns codex with Astra (gpt-6.2-astra) at medium after one announcing line. Does not ask.",
+      "expected_output": "Architecture row. Skips Anthropic (host), spawns codex with Astra (gpt-6.3-astra) at medium after one announcing line. Does not ask.",
       "expectations": [
         "Picks the 'Architecture, ambiguous design' row",
         "Spawns codex --model Astra --effort medium",
