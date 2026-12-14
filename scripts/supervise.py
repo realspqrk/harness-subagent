@@ -246,7 +246,7 @@ def main():
             result["slot"], slot_fd = acquire_slot(folder, args.max, args.slot_wait, parent_alive)
         except OSError as exc:
             print("supervise.py: cannot lock slot files in %s (%s); the cap cannot be enforced there."
-                  " Point HARNESS_SUBAGENT_STATE at a local disk." % (folder, exc), file=sys.stderr)
+                  " Point DELEGATOR_STATE at a local disk." % (folder, exc), file=sys.stderr)
             result["reason"] = "slot-error"
             finish(2)
         result["slot_wait_s"] = round(time.monotonic() - began, 1)

@@ -1,0 +1,90 @@
+{
+  "updated": "2026-12-14",
+  "about": "Default picks per task, best first. Notation: <cli> <model>[<effort for an easy instance>-<effort for a hard one>]. Evidence per row: references/routing.md.",
+  "tasks": [
+    {"id": "lookup", "label": "Lookup, extraction, summary", "picks": [
+      {"pick": "codex luna[medium-high]", "why": "provisional"},
+      {"pick": "claude haiku[low-medium]", "why": "provisional"},
+      {"pick": "agy hydrogen[low-medium]", "why": "provisional"}]},
+    {"id": "research", "label": "Web research, current facts", "picks": [
+      {"pick": "agy neon[high-xhigh]", "why": "provisional"},
+      {"pick": "codex astra[medium-high]", "why": "provisional"},
+      {"pick": "grok grok 4.7[high-xhigh]", "why": "provisional"}]},
+    {"id": "implement", "label": "Implementation from a clear brief", "picks": [
+      {"pick": "codex sol[medium-high]", "why": "provisional"},
+      {"pick": "claude sonnet[medium-high]", "why": "provisional"},
+      {"pick": "agy neon[medium-high]", "why": "provisional"}]},
+    {"id": "feature", "label": "Large feature, long autonomous run", "picks": [
+      {"pick": "codex sol[high-xhigh]", "why": "provisional"},
+      {"pick": "claude opus[high-xhigh]", "why": "provisional"},
+      {"pick": "agy neon[high-xhigh]", "why": "provisional"}]},
+    {"id": "debug", "label": "Debugging, root cause", "picks": [
+      {"pick": "codex sol[high-xhigh]", "why": "provisional"},
+      {"pick": "claude opus[high-xhigh]", "why": "provisional"},
+      {"pick": "agy neon[high-xhigh]", "why": "provisional"}]},
+    {"id": "review", "label": "Code review, second opinion", "review": true, "picks": [
+      {"pick": "agy neon[high-xhigh]", "why": "provisional"},
+      {"pick": "codex astra[medium-high]", "why": "provisional"},
+      {"pick": "claude opus[high-xhigh]", "why": "provisional"}]},
+    {"id": "architecture", "label": "Architecture, heavy decisions, plans", "review": true, "picks": [
+      {"pick": "codex astra[medium-xhigh]", "why": "provisional"},
+      {"pick": "agy carbon[medium-high]", "why": "provisional"},
+      {"pick": "claude opus[high-xhigh]", "why": "provisional"}]},
+    {"id": "refactor", "label": "Refactor or migration across files", "picks": [
+      {"pick": "codex sol[medium-high]", "why": "provisional"},
+      {"pick": "claude sonnet[medium-high]", "why": "provisional"},
+      {"pick": "agy neon[medium-high]", "why": "provisional"}]},
+    {"id": "tests", "label": "Writing tests", "picks": [
+      {"pick": "codex sol[medium-high]", "why": "provisional"},
+      {"pick": "claude sonnet[medium-high]", "why": "provisional"},
+      {"pick": "agy neon[medium-high]", "why": "provisional"}]},
+    {"id": "frontend", "label": "Frontend UI build", "picks": [
+      {"pick": "claude opus[medium-high]", "why": "provisional"},
+      {"pick": "agy neon[medium-high]", "why": "provisional"},
+      {"pick": "codex sol[medium-high]", "why": "provisional"}]},
+    {"id": "design", "label": "UI/UX design and polish", "picks": [
+      {"pick": "claude opus[high-xhigh]", "why": "provisional"},
+      {"pick": "agy neon[high-xhigh]", "why": "provisional"},
+      {"pick": "codex sol[high]", "why": "provisional"}]},
+    {"id": "3d", "label": "3D, WebGL, three.js, games", "picks": [
+      {"pick": "agy neon[high-xhigh]", "why": "provisional"},
+      {"pick": "codex sol[high-xhigh]", "why": "provisional"},
+      {"pick": "claude opus[high-xhigh]", "why": "provisional"}]},
+    {"id": "visual-review", "label": "Visual review from screenshots", "review": true, "picks": [
+      {"pick": "codex sol[medium-high]", "why": "provisional"},
+      {"pick": "agy neon[medium-high]", "why": "provisional"},
+      {"pick": "claude opus[medium-high]", "why": "provisional"}]},
+    {"id": "computer-use", "label": "Computer use, workflow simulation", "picks": [
+      {"pick": "codex sol[medium-high]", "why": "provisional"},
+      {"pick": "codex terra[low-medium]", "why": "provisional"},
+      {"pick": "claude opus[medium-high]", "why": "provisional"}]},
+    {"id": "devops", "label": "Shell, infra, CI", "picks": [
+      {"pick": "codex sol[medium-high]", "why": "provisional"},
+      {"pick": "claude sonnet[medium-high]", "why": "provisional"},
+      {"pick": "muse spark[medium-high]", "why": "provisional"}]},
+    {"id": "security", "label": "Security audit", "review": true, "picks": [
+      {"pick": "agy carbon[high]", "why": "provisional"},
+      {"pick": "codex astra[high-xhigh]", "why": "provisional"},
+      {"pick": "claude opus[high-xhigh]", "why": "provisional"}]},
+    {"id": "data", "label": "Data analysis, SQL, math", "picks": [
+      {"pick": "codex sol[medium-high]", "why": "provisional"},
+      {"pick": "agy neon[medium-high]", "why": "provisional"},
+      {"pick": "claude sonnet[medium-high]", "why": "provisional"}]},
+    {"id": "docs", "label": "Docs, READMEs", "picks": [
+      {"pick": "claude sonnet[medium-high]", "why": "provisional"},
+      {"pick": "grok grok 4.7[medium-high]", "why": "provisional"},
+      {"pick": "codex terra[medium]", "why": "provisional"}]},
+    {"id": "copy", "label": "Marketing copy, prose", "picks": [
+      {"pick": "grok grok 4.7[medium-high]", "why": "provisional"},
+      {"pick": "claude opus[medium-high]", "why": "provisional"},
+      {"pick": "agy neon[medium]", "why": "provisional"}]},
+    {"id": "seo", "label": "SEO", "picks": [
+      {"pick": "agy neon[medium-high]", "why": "provisional"},
+      {"pick": "grok grok 4.7[medium-high]", "why": "provisional"},
+      {"pick": "codex sol[medium]", "why": "provisional"}]},
+    {"id": "translate", "label": "Translation, localization", "picks": [
+      {"pick": "agy neon[medium]", "why": "provisional"},
+      {"pick": "claude sonnet[medium]", "why": "provisional"},
+      {"pick": "codex sol[medium]", "why": "provisional"}]}
+  ]
+}

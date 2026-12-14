@@ -11,4 +11,4 @@ for candidate in python python3; do
   fi
 done
 [[ -n "$PYTHON" ]] || { echo "health.sh: Python 3 is required" >&2; exit 2; }
-exec "$PYTHON" "$ROOT/harness_registry.py" health "$@"
+exec "$PYTHON" "$ROOT/registry.py" health "$@"

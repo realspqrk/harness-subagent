@@ -2,7 +2,7 @@
 
 Spoken names resolve to these ids. Prices are USD per million tokens, standard rate, short context, as published on 2026-09-22, plus Sonnet 5.5 on 2026-09-29, GPT-6.1 Sol on 2026-09-30, Haiku 5.5 and the Muse models on 2026-10-12, Muse Wonder Full on 2026-10-13, GPT-6.1 Terra on 2026-10-27, Fable 5.2 and Muse Ember on 2026-11-11, GPT-6.2 Astra and GPT-6.2 Sol on 2026-11-18, and GPT-6.3 Astra and Muse Ember 1.1 on 2026-12-12. A higher effort does not change the per-token rate. It spends more tokens, and those tokens are billed at the output rate.
 
-`spawn.sh` without `--effort` keeps the CLI default. A host passes `--effort` anyway; see [SKILL.md](../SKILL.md#when-none-is-named) for the starting effort per task. This file is the catalog behind that table.
+`spawn.sh` without `--effort` keeps the CLI default. A host passes `--effort` anyway; [routing.md](routing.md) and `scripts/route.py` give the effort range per task. This file is the catalog behind that matrix.
 
 The score tables are evidence, not a ranking. Rows mix benchmark versions, harnesses, and efforts. Compare two models only on the same benchmark version and harness, and say the effort of each. Never average rows.
 
@@ -240,7 +240,7 @@ Both CLIs serve a plan-dependent catalog from several vendors. The registry name
 
 Google's wording: Carbon is "our strongest model for long-horizon software engineering", ideal for "coordinator, architecture, cybersecurity auditing, and adversarial verification roles". Neon "hits the sweet spot between Gemini 4 Carbon for your deepest long-horizon projects and Gemini 4 Hydrogen for rapid everyday execution". Hydrogen is for "fast, everyday coding and maintenance tasks" and is the default model on Free.
 
-Antigravity bills by plan quota and AI credits, not per token, so there is no price column. Antigravity defaults all four to `medium`; the Gemini API defaults Neon and Hydrogen to `high`. The app shows `xhigh` as Extra. Google Workspace plans include no Antigravity plan. The `agy` column in [SKILL.md](../SKILL.md#when-none-is-named) follows the CLI's own effort guidance: `low` for "quick lookups, syntax checks, and straightforward edits", `medium` for "everyday software engineering tasks", `high` for "complex architecture, subtle bug investigations, and multi-file refactoring".
+Antigravity bills by plan quota and AI credits, not per token, so there is no price column. Antigravity defaults all four to `medium`; the Gemini API defaults Neon and Hydrogen to `high`. The app shows `xhigh` as Extra. Google Workspace plans include no Antigravity plan. The agy picks in [routing.md](routing.md) follows the CLI's own effort guidance: `low` for "quick lookups, syntax checks, and straightforward edits", `medium` for "everyday software engineering tasks", `high` for "complex architecture, subtle bug investigations, and multi-file refactoring".
 
 agy also offers Orchestrator ids (`gemini-pro-orchestrator` for Carbon, `gemini-pro-orchestrator-neon`, `gemini-pro-orchestrator-argon`). A planner model plans and reviews; by default Hydrogen executes, and Pro and Ultra can pick Neon or Sonnet 5.5 as executor. Their efforts are set in agy's `/model`, so the ids take no `--effort`. The registry does not name them.
 

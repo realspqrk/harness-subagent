@@ -25,7 +25,7 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import harness_registry as reg  # noqa: E402
+import registry as reg  # noqa: E402
 
 COOLOFF_EXIT = 3
 HINTS = {
@@ -36,7 +36,7 @@ HINTS = {
     "provider_error": "The vendor's service failed. Retry the same spawn later; do not change model or effort.",
     "transport_error": "The connection failed. Retry the same spawn; do not change model or effort.",
     "setup_error": "spawn.sh could not start the CLI; last.md and stderr say why (slot files that cannot be"
-    " locked: point HARNESS_SUBAGENT_STATE at a local disk or unset the cap; a refused resume checkpoint:"
+    " locked: point DELEGATOR_STATE at a local disk or unset the cap; a refused resume checkpoint:"
     " spawn fresh).",
     "timeout": "spawn.sh stopped the CLI's process tree at the --timeout wall clock. Narrow the task or raise"
     " --timeout; a resume continues the same session.",
@@ -44,18 +44,28 @@ HINTS = {
 
 
 def state_dir():
-    if os.environ.get("HARNESS_SUBAGENT_STATE"):
-        base = Path(os.environ["HARNESS_SUBAGENT_STATE"])
-    elif os.name == "nt":
-        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "harness-subagent"
+    if os.environ.get("DELEGATOR_STATE"):
+        base = Path(os.environ["DELEGATOR_STATE"])
     else:
-        base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "harness-subagent"
+        if os.name == "nt":
+            parent = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+        else:
+            parent = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
+        base = parent / "delegator"
+        legacy = parent / "harness-subagent"
+        if not base.exists() and legacy.is_dir():
+            # Renamed in v0.9.0: move the ledger and cool-offs once. A run of the old
+            # version still holding a lock there keeps the old folder in use.
+            try:
+                legacy.rename(base)
+            except OSError:
+                base = legacy
     base.mkdir(parents=True, exist_ok=True)
     return base
 
 
 def ledger_on():
-    return os.environ.get("HARNESS_SUBAGENT_LEDGER", "1") != "0"
+    return os.environ.get("DELEGATOR_LEDGER", "1") != "0"
 
 
 def lock_fd(fd, blocking=True):

@@ -19,9 +19,9 @@ Usage: spawn.sh [--backend claude|codex|grok|agy|cursor|muse] --model NAME \
 the parent passes it for its own session workspace. No effect on claude, codex, agy, cursor.
 --read-only warns in last.md when the run changed the project's git status.
 --timeout stops the CLI's whole process tree after SECONDS (exit 124).
-HARNESS_SUBAGENT_MAX_<CLI>=N (e.g. HARNESS_SUBAGENT_MAX_AGY=3) lets at most N
+DELEGATOR_MAX_<CLI>=N (e.g. DELEGATOR_MAX_AGY=3) lets at most N
 runs of that CLI work at once; others wait for a slot, up to
-HARNESS_SUBAGENT_SLOT_WAIT seconds (default 3600), then exit 75.
+DELEGATOR_SLOT_WAIT seconds (default 3600), then exit 75.
 --tag, --loop and --round label the run in the local ledger (scripts/runs.py).
 Requires a non-empty $RUN/brief.md written by the parent.
 Writes $RUN/stdout.md, prefers $RUN/report.md when it contains VERDICT,
@@ -39,6 +39,13 @@ EOF
 }
 
 die() { echo "spawn.sh: $*" >&2; exit 2; }
+
+# Renamed from harness-subagent (v0.9.0): an old HARNESS_SUBAGENT_X still works as DELEGATOR_X.
+while IFS='=' read -r old_name _; do
+  new_name="DELEGATOR_${old_name#HARNESS_SUBAGENT_}"
+  eval "is_set=\${$new_name+x}"   # names match [A-Z0-9_] only; bash 3.2 has no ${!x+x}
+  if [[ -z "$is_set" ]]; then export "$new_name=${!old_name}"; fi
+done < <(env | grep -E '^HARNESS_SUBAGENT_[A-Z0-9_]+=' || true)
 
 need_val() {
   if [[ -z "${2-}" || "${2-}" == --* ]]; then
@@ -110,9 +117,11 @@ BRIEF="$RUN/brief.md"
 [[ -s "$BRIEF" ]] || die "brief.md missing or empty: $BRIEF"
 
 # L2 children must not re-enter this script (parent relaunch arrives with the var unset).
-if [[ -n "${HARNESS_SUBAGENT_RUN-}" ]]; then
-  die "nested spawn refused (already inside HARNESS_SUBAGENT_RUN=$HARNESS_SUBAGENT_RUN)"
+if [[ -n "${DELEGATOR_RUN-}" ]]; then
+  die "nested spawn refused (already inside DELEGATOR_RUN=$DELEGATOR_RUN)"
 fi
+export DELEGATOR_RUN="$RUN"
+# A child may still have the old harness-subagent install; it checks this name.
 export HARNESS_SUBAGENT_RUN="$RUN"
 # Official Claude knob: "1" disables nested Agent spawns in the child.
 export CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1
@@ -160,7 +169,7 @@ if [[ -z "$PYTHON" ]]; then
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-REG="$SCRIPT_DIR/harness_registry.py"
+REG="$SCRIPT_DIR/registry.py"
 RUNS="$SCRIPT_DIR/runs.py"
 resolve_err="$RUN/resolve.err"
 resolve_args=(resolve --model "$MODEL")
@@ -184,15 +193,15 @@ esac
 if ((${#IMAGES[@]})) && [[ "$BACKEND" != codex ]]; then
   die "--image is only supported for codex; name the image path in brief.md instead"
 fi
-MAX_VAR="HARNESS_SUBAGENT_MAX_$(printf '%s' "$BACKEND" | tr '[:lower:]' '[:upper:]')"
+MAX_VAR="DELEGATOR_MAX_$(printf '%s' "$BACKEND" | tr '[:lower:]' '[:upper:]')"
 MAX_SLOTS="${!MAX_VAR-}"
-SLOT_WAIT="${HARNESS_SUBAGENT_SLOT_WAIT-3600}"
+SLOT_WAIT="${DELEGATOR_SLOT_WAIT-3600}"
 if [[ -n "$MAX_SLOTS" && ! "$MAX_SLOTS" =~ ^[1-9][0-9]*$ ]]; then die "invalid $MAX_VAR (a whole number, at least 1)"; fi
-if [[ ! "$SLOT_WAIT" =~ ^[0-9]+$ ]]; then die "invalid HARNESS_SUBAGENT_SLOT_WAIT (whole seconds)"; fi
+if [[ ! "$SLOT_WAIT" =~ ^[0-9]+$ ]]; then die "invalid DELEGATOR_SLOT_WAIT (whole seconds)"; fi
 # The supervisor (scripts/supervise.py) holds the slot, runs the wall clock, and ends
 # the CLI's whole process tree with the run.
 SUPERVISE=0
-if [[ -n "$TIMEOUT" || -n "$MAX_SLOTS" || "${HARNESS_SUBAGENT_SUPERVISE-}" == 1 ]]; then SUPERVISE=1; fi
+if [[ -n "$TIMEOUT" || -n "$MAX_SLOTS" || "${DELEGATOR_SUPERVISE-}" == 1 ]]; then SUPERVISE=1; fi
 
 new_uuid() {
   local id
@@ -237,7 +246,7 @@ CLAUDE_REPORT_HINT="Write the complete report to report.md in the run directory 
 # One name per invocation, so stale or concurrent runs never swap reports.
 REPORT_TARGET="$RUN/report.md"
 if [[ "$BACKEND" == muse ]]; then
-  REPORT_TARGET="$PROJECT/.harness-subagent-report-$(new_uuid).md"
+  REPORT_TARGET="$PROJECT/.delegate-report-$(new_uuid).md"
   # Only a real launch owns (and may delete) its hand-off file.
   if [[ "$DRY" -eq 0 ]]; then MUSE_REPORT="$REPORT_TARGET"; fi
 fi
@@ -253,7 +262,7 @@ PROMPT_FILE="$RUN/prompt.md"
 } >"$PROMPT_FILE"
 if [[ "$BACKEND" == grok && "$DRY" -eq 0 ]]; then
   # One copy per run: parallel grok runs in one project must not share it.
-  GROK_PROMPT_COPY="$PROJECT/.harness-subagent-brief-$(new_uuid).md"
+  GROK_PROMPT_COPY="$PROJECT/.delegate-brief-$(new_uuid).md"
   cp "$PROMPT_FILE" "$GROK_PROMPT_COPY"
   PROMPT_FILE="$GROK_PROMPT_COPY"
 fi
@@ -374,7 +383,7 @@ detect_usage_limit() {
     sources+=("$source")
   done
   ((${#sources[@]})) || return 0
-  # One pattern set for spawn.sh and the wait decision: harness_registry.py LIMIT.
+  # One pattern set for spawn.sh and the wait decision: registry.py LIMIT.
   hits="$("$PYTHON" "$REG" limit-evidence --prose "$STDOUT" "${sources[@]}")" || return
   while IFS= read -r source; do
     source="${source%$'\r'}"
@@ -510,11 +519,11 @@ run_cli() {
     local sup=(--run "$RUN" --argv "$RUN/cli-argv.nul" --stdin "$in" --stdout "$out" --stderr "$ERR"
       --parent-pid "$$")
     # A limit-wait resume also stops when the spawn.sh the parent started is cancelled.
-    if [[ -n "${HARNESS_SUBAGENT_OUTER_PID-}" ]]; then sup+=(--parent-pid "$HARNESS_SUBAGENT_OUTER_PID"); fi
+    if [[ -n "${DELEGATOR_OUTER_PID-}" ]]; then sup+=(--parent-pid "$DELEGATOR_OUTER_PID"); fi
     if command -v cygpath >/dev/null 2>&1; then
       sup+=(--bash "$(cygpath -w "$BASH")" --shim "$(cygpath -m "$SCRIPT_DIR/exec_cli.sh")")
       if [[ -r "/proc/$$/winpid" ]]; then sup+=(--parent-winpid "$(cat "/proc/$$/winpid")"); fi
-      if [[ -n "${HARNESS_SUBAGENT_OUTER_WINPID-}" ]]; then sup+=(--parent-winpid "$HARNESS_SUBAGENT_OUTER_WINPID"); fi
+      if [[ -n "${DELEGATOR_OUTER_WINPID-}" ]]; then sup+=(--parent-winpid "$DELEGATOR_OUTER_WINPID"); fi
     else
       sup+=(--bash "$BASH" --shim "$SCRIPT_DIR/exec_cli.sh")
     fi
@@ -606,12 +615,12 @@ if [[ "$LIMIT_RETRY" -eq 0 && ( -z "$SUPERVISE_REASON" || "$SUPERVISE_REASON" ==
     wait\ *)
       secs="${decision#wait }"
       sid="$(tr -d '\r\n' < "$RUN/session-id")"
-      attempt="$(mktemp -d "${TMPDIR:-/tmp}/harness-subagent-wait.XXXXXX")"
+      attempt="$(mktemp -d "${TMPDIR:-/tmp}/delegate-wait.XXXXXX")"
       if [[ -f "$RUN/git-status-before.txt" ]]; then cp -f "$RUN/git-status-before.txt" "$attempt/"; fi
       cp "$RUN/session-id" "$RUN/session.json" "$attempt/"
       cat >"$attempt/brief.md" <<EOF
 # YOU ARE THE WORKER. DO NOT SPAWN.
-Do not load harness-subagent. Do not run scripts/spawn.sh.
+Do not load the delegate skill. Do not run scripts/spawn.sh.
 
 ## Task
 Continue the same session. A usage limit paused the work and the reset time has passed.
@@ -645,7 +654,7 @@ EOF
       if [[ -n "$TIMEOUT" ]]; then retry_args+=(--timeout "$TIMEOUT"); fi
       outer_winpid=""
       if [[ -r "/proc/$$/winpid" ]]; then outer_winpid="$(cat "/proc/$$/winpid")"; fi
-      env -u HARNESS_SUBAGENT_RUN HARNESS_SUBAGENT_OUTER_PID="$$" HARNESS_SUBAGENT_OUTER_WINPID="$outer_winpid" "$BASH" "$SCRIPT_DIR/spawn.sh" "${retry_args[@]}"
+      env -u DELEGATOR_RUN -u HARNESS_SUBAGENT_RUN DELEGATOR_OUTER_PID="$$" DELEGATOR_OUTER_WINPID="$outer_winpid" "$BASH" "$SCRIPT_DIR/spawn.sh" "${retry_args[@]}"
       child_ec=$?
       set -e
       cp -f "$attempt/last.md" "$RUN/last.md" 2>/dev/null || true

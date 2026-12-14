@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""route.py: ranked picks filtered by what this machine can run. No CLI is launched."""
+
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+STATE = tempfile.mkdtemp(prefix="dlg-state-")
+os.environ["DELEGATOR_STATE"] = STATE  # never the user's real ledger or cool-offs
+os.environ["DELEGATOR_CONFIG"] = str(Path(STATE) / "config.json")
+sys.path.insert(0, str(ROOT / "scripts"))
+import route  # noqa: E402
+import runs  # noqa: E402
+
+ROUTING = {
+    "updated": "2026-12-14",
+    "tasks": [
+        {"id": "debug", "label": "Debugging", "picks": [
+            {"pick": "codex sol[high-xhigh]", "why": "a"},
+            {"pick": "agy neon[medium-high]", "why": "b"},
+            {"pick": "claude opus[high]", "why": "c"},
+            {"pick": "claude fable[high]", "why": "d"}]},
+        {"id": "review", "label": "Code review", "review": True, "picks": [
+            {"pick": "claude opus[high]", "why": "a"},
+            {"pick": "codex sol[high]", "why": "b"}]},
+    ],
+}
+
+
+def scan(**states):
+    clis = {name: {"state": "ok", "login": "logged-in", "plan": None} for name in route.reg.HARNESSES}
+    clis["agy"]["catalog"] = ["gemini-4-neon-high", "gemini-4-neon-medium", "gemini-4-hydrogen-low"]
+    for name, state in states.items():
+        clis[name]["state"] = state
+    return {"epoch": time.time(), "clis": clis}
+
+
+class Route(unittest.TestCase):
+    def setUp(self):
+        fd, self.path = tempfile.mkstemp(suffix=".json")
+        os.close(fd)
+        Path(self.path).write_text(json.dumps(ROUTING), encoding="utf-8")
+        self.routing = route.load_routing(self.path)
+        for f in (Path(STATE) / "cooloff").glob("*.json") if (Path(STATE) / "cooloff").is_dir() else []:
+            f.unlink()
+
+    def run_pick(self, task="debug", **kw):
+        kw.setdefault("scan", scan())
+        kw.setdefault("config", {})
+        return route.pick(task, routing=self.routing, **kw)
+
+    def test_rank_one_and_difficulty_moves_effort(self):
+        self.assertEqual(self.run_pick()["pick"]["model"], "gpt-6.2-sol")
+        efforts = [self.run_pick(difficulty=d)["pick"]["effort"] for d in ("easy", "normal", "hard")]
+        self.assertEqual(efforts, ["high", "high", "xhigh"])
+
+    def test_missing_cli_and_config_switch_fall_through(self):
+        self.assertEqual(self.run_pick(scan=scan(codex="missing"))["pick"]["cli"], "agy")
+        result = self.run_pick(config={"clis": {"codex": {"use": False}, "agy": {"use": False}}})
+        self.assertEqual(result["pick"]["model"], "claude-opus-5-5")
+        self.assertIn("switched off", result["skipped"][0]["reason"])
+        self.assertEqual(self.run_pick(skip=("codex",))["pick"]["cli"], "agy")
+
+    def test_cooloff_moves_to_next_pick(self):
+        runs.set_cooloff("codex", "gpt-6.2-sol", time.time() + 600, "429", "r")
+        result = self.run_pick()
+        self.assertEqual(result["pick"]["cli"], "agy")
+        self.assertIn("cooling off", result["skipped"][0]["reason"])
+        # The whole CLI waits for the reset, not just the limited model.
+        other = self.run_pick(config={"routes": {"debug": ["codex luna[high]", "claude opus[high]"]}})
+        self.assertEqual(other["pick"]["cli"], "claude")
+
+    def test_agy_catalog_and_opt_in(self):
+        no_neon = scan()
+        no_neon["clis"]["agy"]["catalog"] = ["gemini-4-hydrogen-low"]
+        result = self.run_pick(scan=no_neon, config={"clis": {"codex": {"use": False}}})
+        self.assertEqual(result["pick"]["model"], "claude-opus-5-5")
+        fable = [s for s in result["skipped"] if s["model"] == "claude-fable-5-2"]
+        self.assertTrue(fable == [] or "opt-in" in fable[0]["reason"])
+        only_fable = self.run_pick(scan=scan(codex="missing", agy="missing"),
+                                   config={"routes": {"debug": ["claude fable[high]"]}})
+        self.assertIsNone(only_fable["pick"])
+        allowed = self.run_pick(config={"routes": {"debug": ["claude fable[high]"]}, "allow": ["fable"]})
+        self.assertEqual(allowed["pick"]["model"], "claude-fable-5-2")
+
+    def test_self_vendor_native_and_review_skip(self):
+        self.assertTrue(self.run_pick(self_vendor="openai")["pick"]["native"])
+        review = self.run_pick("review", self_vendor="claude")
+        self.assertEqual(review["pick"]["cli"], "codex")
+        self.assertIn("another vendor", review["skipped"][0]["reason"])
+
+    def test_max_needs_allow(self):
+        cfg = {"routes": {"debug": ["claude opus[high-max]"]}}
+        self.assertEqual(self.run_pick(difficulty="hard", config=cfg)["pick"]["effort"], "xhigh")
+        cfg["allow"] = ["max"]
+        self.assertEqual(self.run_pick(difficulty="hard", config=cfg)["pick"]["effort"], "max")
+
+    def test_plan_parsing(self):
+        claude = '{"loggedIn": true, "authMethod": "claude.ai", "subscriptionType": "max", "planTier": "max_20x"}'
+        self.assertEqual(route.plan_of("claude", claude), "subscription:max_20x")
+        self.assertEqual(route.plan_of("codex", "Logged in using ChatGPT"), "subscription")
+        self.assertEqual(route.plan_of("codex", "Logged in using an API key - sk-***"), "api")
+        self.assertIsNone(route.plan_of("muse", ""))
+
+    def test_bad_notation_is_refused(self):
+        for bad in ("codex", "nope sol[high]", "codex sol[turbo]", "codex nosuch[high]"):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                route.parse_pick(bad)
+
+
+class ShippedMatrix(unittest.TestCase):
+    def test_every_pick_resolves_and_readme_table_is_current(self):
+        data, tasks = route.load_routing()  # parse_pick validates every model and effort
+        self.assertGreaterEqual(len(tasks), 15)
+        for task in data["tasks"]:
+            self.assertGreaterEqual(len(task["picks"]), 3, task["id"])
+            vendors = {route.vendor_of(p["cli"], p["model"]) for p in tasks[task["id"]]["parsed"]}
+            self.assertGreaterEqual(len(vendors), 2, "%s needs a second vendor for fallback" % task["id"])
+        readme = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+        self.assertTrue(route.table() in readme, "README matrix is stale: paste the output of scripts/route.py table")
+
+    def test_cli_smoke(self):
+        out = subprocess.run([sys.executable, str(ROOT / "scripts" / "route.py"), "tasks"],
+                             capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("review", out.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)
