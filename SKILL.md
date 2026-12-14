@@ -59,9 +59,9 @@ A child must not delegate. `spawn.sh` sets `DELEGATOR_RUN` and refuses a second 
 1. Choose the task id that fits the step you delegate (`scripts/route.py tasks` lists them) and a difficulty: `easy`, `normal`, or `hard`. Difficulty moves the effort inside the pick's range.
 2. Run `python scripts/route.py pick <task> --difficulty <d> --self <your vendor>`. Your vendor is the maker of the model you run on (`anthropic`, `openai`, `google`, `xai`, `meta`); leave `--self` out if you do not know it. Each run reads the last scan of the CLIs, which is refreshed every 24 hours (`--refresh` forces a rescan, for example after a login or plan change). What the user named changes the call:
    - **Model and effort named:** skip `route.py`. Check the effort against the Efforts column in [references/models.md](references/models.md); if the model does not take it, stop and tell the user which efforts it does. Spawn with `--tag <task>`.
-   - **Model named, no effort:** add `--model <name>`. The named model wins, unchecked against the scan or the review rule; the row only supplies an effort the model accepts.
+   - **Model named, no effort:** add `--model <name>`, and `--cli <cli>` when the user named the CLI too (needed for Claude models on agy, or ids only agy or cursor lists). The named model wins, unchecked against the scan or the review rule; the row only supplies an effort the model accepts.
    - **CLI named, no model:** add `--cli <cli>`. When the row ranks none of that CLI's models, the route gives its everyday model. Cursor has none: list its models (`cursor-agent --list-models`) and ask once, as [Vendor terms](#vendor-terms) says.
-   - **Effort named, nothing else:** take the route's pick and replace its effort; check it as above.
+   - **Effort named, no model:** run the route (with `--cli <cli>` if a CLI was named), take its pick, and replace its effort; check it as above.
 3. For a review of work another vendor produced, also pass `--skip <that vendor>`, when you know it. `--skip` takes a CLI or a vendor and repeats.
 4. Read the output. `PICK` is the choice, `ARGS` are its `spawn.sh` flags, `SAY` is the line to say, `NEXT` are the fallbacks in order, and `SKIP` says why a higher pick is out. Mention a skipped higher pick in your one line when the reason is a usage limit or low quota: `Codex is cooling off until 14:05; spawning Neon high for the review.`
 5. `PICK … native subagent` means the best pick is your own vendor's model. If your host can run that model as its own subagent, hand the task to that subagent instead of `spawn.sh` (skip Delegate steps 4–6, still judge the result): it is cheaper and keeps your context tools. Otherwise spawn it with `ARGS`. Review tasks (`review`, `architecture`, `security`, `visual-review`) already skip your vendor: the same vendor through another CLI is not a second opinion. They also skip a model whose maker is unknown.
@@ -69,7 +69,7 @@ A child must not delegate. `spawn.sh` sets `DELEGATOR_RUN` and refuses a second 
 
 Media: `image`, `image-edit` and `asset-3d` route to the CLI's own tool on the user's plan. Name the output path and format in the brief, and ask the child to list the files it wrote. No CLI makes video or audio on a plan: build those in code (route as `frontend` or `3d`), or tell the user it needs a paid API, which this skill does not call.
 
-The matrix never picks `max` or `ultra` effort, Fable, Wonder Full, or Grok 4.7 Fast on its own. Under `claude -p`, Fable can bill usage credits without asking, depending on plan and seat tier. Wonder Full runs only on the Muse Power Usage or Maximum Usage plan. Grok 4.7 Fast costs twice the token price of Grok 4.7. A user who wants them lists them under `allow` in the config file, or names them.
+The matrix never picks `max` or `ultra` effort, Fable, Wonder Full, or Grok 4.7 Fast on its own. Under `claude -p`, Fable can bill usage credits without asking, depending on plan and seat tier. Wonder Full runs only on the Muse Power Usage or Maximum Usage plan. Grok 4.7 Fast costs twice the token price of Grok 4.7. Naming any of them always works. To give Fable its ranked spots back, add `"fable"` under `allow` in the config file. The shipped rows stop at `xhigh` and do not list Wonder Full or Grok 4.7 Fast, so allowing those, `max` or `ultra` only matters in a row of the user's own (`routes`).
 
 ### Config
 
@@ -101,7 +101,7 @@ Exit 0 is not success. Judge the report against "Done when". Then find the cause
 | `failure_class` | What to do |
 |---|---|
 | `permission_error` | A step needed approval a headless run cannot give. Write a brief that names the blocked step and an allowed alternative. Resume with `--resume-id` when the warning says the session is resumable, otherwise spawn fresh. Keep CLI, model, effort and project either way. |
-| `auth_error` | Stop. Ask the user to log in to that CLI themselves. Never automate a login. |
+| `auth_error` | Never automate a login. If the user named that CLI or model, stop and ask the user to log in to it themselves. Otherwise tell the user that CLI needs a login, and run `route.py pick` again with `--skip <cli>` for the rest of the session. |
 | `usage_limit` | See [When the child hits a limit](#when-the-child-hits-a-limit). |
 | `provider_error`, `transport_error` | Retry the same spawn once if `retryable` is true. Otherwise report the evidence and stop. |
 | `timeout` | Narrow the task, or spawn again with a longer `--timeout` (resume if a session was saved). |
@@ -155,7 +155,7 @@ A stated reset also starts a local cool-off. Until the reset, a new spawn of tha
 When the script has stopped on a limit:
 
 - If the user named that CLI or model, stop. Tell the user the evidence and the reset time, if any. Wait for instructions.
-- Otherwise run `route.py pick` again for the same task. It skips the limited CLI. Spawn the new pick fresh, with the evidence of the first attempt in the brief, and say it in one line: `Codex hit its limit (resets 18:40); spawning Neon high for the review instead.` A limit with no reset time, or a billing block, leaves no cool-off: add `--skip <cli>` to every later `route.py pick` in this session.
+- Otherwise run `route.py pick` again for the same task with `--skip <that cli>`, and keep that `--skip` on every later `route.py pick` in this session until a stated reset has passed (a limit with no reset time, or a billing block, leaves no cool-off for the route to see). Spawn the new pick fresh, with the evidence of the first attempt in the brief, and say it in one line: `Codex hit its limit (resets 18:40); spawning Neon high for the review instead.`
 
 Do not invent a reset time. Delete a cool-off file only if the user changed plan. After a wait-and-resume, `last.md` and `status.json` describe the resumed attempt, while `stderr.log` still holds the first launch. `wait-run.txt` names the resumed attempt's run directory; read its `stderr.log` to diagnose it.
 

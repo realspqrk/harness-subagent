@@ -395,7 +395,7 @@ detect_usage_limit() {
   printf '%s\n' \
     'VERDICT — BLOCKED: usage/rate limit' \
     '' \
-    'UNVERIFIED — Child returned limit evidence, not a completed report. Keep this CLI and model. While spawn.sh is still running, it may be waiting to resume this session once (known reset within 24 hours, no credit, spend, or billing block, saved session). Once spawn.sh has exited: Never try other models on this CLI. If the user named this CLI or model, stop and ask the user; otherwise run route.py pick again, which skips this CLI, and spawn its pick fresh. Do not invent a reset time.' \
+    'UNVERIFIED — Child returned limit evidence, not a completed report. While spawn.sh is still running, it may be waiting to resume this session once (known reset within 24 hours, no credit, spend, or billing block, saved session). Once spawn.sh has exited: Never try other models on this CLI. If the user named this CLI or model, stop and ask the user; otherwise run route.py pick again with --skip <this CLI> and spawn its pick fresh. Do not invent a reset time.' \
     "$evidence" >"$f"
   printf 'usage-limit\n' >"$STATUS"
 }

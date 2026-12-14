@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pick a CLI, model and effort for a task, from what this machine can actually run.
 
-  route.py pick TASK [--difficulty easy|normal|hard] [--self VENDOR] [--cli CLI | --model NAME] [--skip CLI|VENDOR] [--json]
+  route.py pick TASK [--difficulty easy|normal|hard] [--self VENDOR] [--cli CLI] [--model NAME] [--skip CLI|VENDOR] [--json]
   route.py tasks                 task ids with their ranked picks
   route.py detect [--json]       scan CLIs, logins and plans (cached 24 h; --refresh forces)
   route.py init                  write a starter config.json from the scan
@@ -132,7 +132,7 @@ def plan_of(cli, text):
     return None
 
 
-LOGGED_OUT = re.compile(r"not (logged|signed) in|unauthenticated|please (log|sign) ?in|login required", re.I)
+LOGGED_OUT = dict(reg.FAILURE_PATTERNS)["auth_error"]  # the wording spawn.sh classes as auth_error
 
 
 def agy_catalog():
@@ -359,18 +359,22 @@ def clamp(effort, efforts):
     return min(efforts, key=lambda e: (abs(rank(e) - rank(effort)), rank(e)))
 
 
-def named_pick(task, name, cli_filter, difficulty, defaults, allow):
-    """The user named a model: it wins, unchecked against the scan. The row only supplies the effort:
-    that model's range in the row, else the row's range for the same CLI, else the CLI's everyday range."""
+def named_pick(rows, name, cli_filter, difficulty, defaults, allow):
+    """The user named a model: it wins, unchecked against the scan. The effective row (config.json
+    routes, else routing.json) only supplies the effort: that model's range, else the row's range for
+    the same CLI, else the CLI's everyday range. An id the registry does not list (agy Orchestrator
+    and effort-suffixed ids, cursor ids) gets no effort flag: its effort is in the id or the CLI's."""
     try:
         cli, model = reg.resolve(name, cli_filter)
     except SystemExit:
         fail("--model %r is not a model in registry.json%s" % (name, " for " + cli_filter if cli_filter else ""))
-    source = (next((p for p in task["parsed"] if p["cli"] == cli and p["model"] == model), None)
-              or next((p for p in task["parsed"] if p["cli"] == cli), None) or defaults.get(cli) or {})
-    efforts = reg.allowed_efforts(cli, model)
-    lo, hi = clamp(source.get("lo"), efforts), clamp(source.get("hi"), efforts)
-    effort = choose_effort(cli, model, lo, hi, difficulty, allow) or None
+    effort = None
+    if reg.model_record(cli, model) is not None:
+        source = (next((p for p in rows if p["cli"] == cli and p["model"] == model), None)
+                  or next((p for p in rows if p["cli"] == cli), None) or defaults.get(cli) or {})
+        efforts = reg.allowed_efforts(cli, model)
+        lo, hi = clamp(source.get("lo"), efforts), clamp(source.get("hi"), efforts)
+        effort = choose_effort(cli, model, lo, hi, difficulty, allow) or None
     return {"rank": 0, "cli": cli, "model": model, "effort": effort, "vendor": vendor_of(cli, model),
             "pick": "%s %s" % (cli, model), "why": "named by the user", "native": False, "named": True}
 
@@ -382,13 +386,8 @@ def pick(task_id, difficulty="normal", self_vendor=None, cli_filter=None, scan=N
         fail("unknown task %r. Tasks: %s" % (task_id, ", ".join(tasks)))
     task = tasks[task_id]
     config = load_config() if config is None else config
-    if model:
-        head = named_pick(task, model, cli_filter, difficulty, data.get("cli_defaults_parsed") or {}, allowed(config))
-        return {"task": task_id, "label": task["label"], "difficulty": difficulty, "pick": head, "next": [], "skipped": []}
-    scan = scan or detect()
     allow = allowed(config)
     self_vendor = vendor_name(self_vendor)
-    chosen, skipped = [], []
     skip_clis, skip_vendors = set(), set()
     for item in skip:
         item = item.strip().casefold()
@@ -398,7 +397,13 @@ def pick(task_id, difficulty="normal", self_vendor=None, cli_filter=None, scan=N
             skip_clis.add(item)
         else:
             fail("--skip %r: not a CLI (%s) or vendor (%s)" % (item, ", ".join(reg.HARNESSES), ", ".join(VENDORS)))
-    for rank, p in enumerate(picks_for(task, config, cli_filter, data.get("cli_defaults_parsed") or {}), 1):
+    defaults = data.get("cli_defaults_parsed") or {}
+    if model:
+        head = named_pick(picks_for(task, config, None, defaults), model, cli_filter, difficulty, defaults, allow)
+        return {"task": task_id, "label": task["label"], "difficulty": difficulty, "pick": head, "next": [], "skipped": []}
+    scan = scan or detect()
+    chosen, skipped = [], []
+    for rank, p in enumerate(picks_for(task, config, cli_filter, defaults), 1):
         row = scan["clis"].get(p["cli"]) or {}
         available = catalog_efforts(p["cli"], p["model"], row.get("catalog")) if row.get("state") == "ok" else None
         effort = choose_effort(p["cli"], p["model"], p["lo"], p["hi"], difficulty, allow, available)
@@ -415,7 +420,7 @@ def pick(task_id, difficulty="normal", self_vendor=None, cli_filter=None, scan=N
             reason = "%s not in this account's %s catalog" % (p["model"], p["cli"])
         elif effort is False:
             reason = "no allowed effort in %s%s" % (
-                p["pick"][p["pick"].index("["):] if "[" in p["pick"] else "the range",
+                p["text"][p["text"].index("["):] if "[" in p["text"] else "the range",
                 " on this plan's catalog" if available else "; add max or ultra to \"allow\"")
         else:
             reason = skip_reason(p, option["effort"], scan, config, allow, usage)

@@ -95,10 +95,11 @@ class Route(unittest.TestCase):
         self.assertEqual(allowed["pick"]["model"], "claude-fable-5-2")
 
     def test_agy_quota_near_limit_moves_on(self):
+        SOON = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 3600))
         sample = json.dumps({"command": {"data": {"groups": [
             {"name": "Gemini Models", "buckets": [
                 {"window": "weekly", "remaining_fraction": 0.6, "reset_time": "2026-12-21T07:57:13Z"},
-                {"window": "5h", "remaining_fraction": 0.04, "reset_time": "2026-12-14T11:52:19Z"}]},
+                {"window": "5h", "remaining_fraction": 0.04, "reset_time": SOON}]},
             {"name": "Claude and GPT models", "buckets": [{"window": "5h", "remaining_fraction": 1}]}]}}})
         buckets = route.parse_agy_usage(sample)
         cfg = {"clis": {"codex": {"use": False}}}
@@ -182,6 +183,23 @@ class Route(unittest.TestCase):
         self.assertEqual((head["cli"], head["model"], head["effort"], head["named"]), ("agy", "gemini-4-carbon", "high", True))
         # Named on a review task while you are that vendor: the user wins.
         self.assertEqual(self.run_pick("review", model="opus", self_vendor="anthropic")["pick"]["model"], "claude-opus-5-5")
+
+    def test_unusable_effort_skips_instead_of_crashing(self):
+        only_low = scan()  # hydrogen is listed at low only
+        result = self.run_pick(scan=only_low, config={"routes": {"debug": ["agy hydrogen[medium-high]", "claude sonnet[high]"]}})
+        self.assertEqual(result["pick"]["model"], "claude-sonnet-5-5")
+        self.assertIn("no allowed effort", result["skipped"][0]["reason"])
+        capped = self.run_pick(config={"routes": {"debug": ["cursor claude-opus-5-5[max]", "claude sonnet[high]"]}})
+        self.assertEqual(capped["pick"]["model"], "claude-sonnet-5-5")
+
+    def test_named_model_details(self):
+        # Unregistered agy ids carry their effort in the id: no flag.
+        self.assertIsNone(self.run_pick(model="gemini-4-neon-high", cli_filter="agy", difficulty="hard")["pick"]["effort"])
+        # The effective row (config routes) supplies the effort.
+        cfg = {"routes": {"debug": ["codex astra[low]"]}}
+        self.assertEqual(self.run_pick(model="astra", difficulty="hard", config=cfg)["pick"]["effort"], "low")
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.run_pick(model="astra", skip=("antropic",))
 
     def test_max_needs_allow(self):
         cfg = {"routes": {"debug": ["claude opus[high-max]"]}}

@@ -99,7 +99,7 @@ Delegator works with whatever CLIs you already have, even just one. With one pla
 | **Models** | Opus 5.5, Sonnet 5.5, Haiku 5.5; Fable up to half the weekly limit | GPT-6.3 Astra, 6.2 Sol, 6.1 Terra, 6 Luna | Gemini 4 Neon, Carbon, Hydrogen; also Claude Opus and Sonnet |
 | **Limits** | 5× Pro, per 5 hours and per week | no 5-hour limit; a weekly allowance | 5× AI Pro; refills every 5 hours up to a weekly cap |
 | **Images in the CLI** | none | `$imagegen` (gpt-image-2); image turns use limits 3–5× faster | Nano Banana 3, transparent PNGs |
-| **First pick in** | 5 rows: review, tests, docs, copy, translation (6 with Fable allowed: design) | 14 rows, among them implementation, long features, architecture, frontend, computer use, security | 4 rows: research, debugging, images, image edits |
+| **First pick in** | 5 rows: review, tests, docs, copy, translation (6 with Fable allowed: design) | 14 rows (13 with Fable allowed), among them implementation, long features, architecture, frontend, computer use, security | 4 rows: research, debugging, images, image edits |
 
 What that buys in practice:
 
@@ -107,7 +107,7 @@ What that buys in practice:
 - **No dead stops.** When one CLI hits its limit, new tasks skip it until the reset and go to the next pick.
 - **The right model per step**, at an effort set by difficulty, without you picking.
 
-Heavy users in December 2026 described the same shape: the 5-hour cap is what they hit on Claude Max, Pro 100 is their pick for sessions that run past five hours, and Antigravity's quota is the one they burn through first. Parallel agents are what make $100 feel small on any vendor ([1](https://www.reddit.com/r/digialps/comments/1yaokdt/chatgpt_vs_claude_vs_gemini_usage_limits_straight/), [2](https://www.reddit.com/r/AntigravityGoogle/comments/1yigwx3/i_bought_google_ai_pro_and_burned_a_5hour_window/), [3](https://news.ycombinator.com/item?id=50807558)). Grok Build ([X Subscription](https://docs.grok.com/x-subscription/pricing), Super at $100) and Muse Code ([every plan](https://dev.meta.ai/docs/muse-code/subscriptions) includes the 3D asset tool, from $5) route too.
+Heavy users in December 2026 described the same shape: the 5-hour cap is what they hit on Claude Max, Pro 100 is their pick for sessions that run past five hours, and Antigravity users rate Neon highly but say its limits are not yet close to Claude Max's. One careful session rarely runs out; parallel agents are what make $100 feel small on any vendor ([1](https://www.reddit.com/r/digialps/comments/1yaokdt/chatgpt_vs_claude_vs_gemini_usage_limits_straight/), [2](https://x.com/wellavelino/status/2132249617681244268), [3](https://news.ycombinator.com/item?id=50807558)). Grok Build ([X Subscription](https://docs.grok.com/x-subscription/pricing), Super at $100) and Muse Code ([every plan](https://dev.meta.ai/docs/muse-code/subscriptions) includes the 3D asset tool, from $5) route too.
 
 <sub>Plans and prices as of 2026-12-14 from [claude.com/pricing](https://claude.com/pricing), [OpenAI's Pro plans](https://help.openai.com/en/articles/9793128-about-chatgpt-pro-plans), [Codex pricing](https://learn.chatgpt.com/docs/pricing), [Google AI plans](https://gemini.google/subscriptions/) and [Antigravity plans](https://antigravity.google/docs/plans). They change often; check before you buy.</sub>
 

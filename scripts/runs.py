@@ -32,7 +32,7 @@ HINTS = {
     "permission_error": "A step needed approval, which a headless run cannot give. Write a brief that names"
     " the blocked step and an allowed alternative. %s Keep CLI, model, effort and project.",
     "auth_error": "The CLI is not logged in. Ask the user to log in to it themselves; never automate a login."
-    " If the user named this CLI or model, wait for that; otherwise route.py pick --refresh skips it.",
+    " If the user named this CLI or model, wait for that; otherwise run route.py pick again with --skip <this CLI>.",
     "provider_error": "The vendor's service failed. Retry the same spawn later; do not change model or effort.",
     "transport_error": "The connection failed. Retry the same spawn; do not change model or effort.",
     "setup_error": "spawn.sh could not start the CLI; last.md and stderr say why (slot files that cannot be"
@@ -316,7 +316,7 @@ def write_cooloff_block(run, path, cool):
     """last.md and capture-status.txt for a spawn refused by a cool-off; returns the evidence line."""
     evidence = cooloff_evidence(path, cool)
     (run / "last.md").write_text(
-        "VERDICT — BLOCKED: usage/rate limit\n\n%s\nNever try other models on this CLI. If the user named this CLI or model, stop and ask the user; otherwise run route.py pick again, which skips this CLI, and spawn its pick fresh.\n\nEvidence: %s\n" % (evidence, cool.get("evidence", "")),
+        "VERDICT — BLOCKED: usage/rate limit\n\n%s\nNever try other models on this CLI. If the user named this CLI or model, stop and ask the user; otherwise run route.py pick again with --skip <this CLI> and spawn its pick fresh.\n\nEvidence: %s\n" % (evidence, cool.get("evidence", "")),
         encoding="utf-8")
     (run / "capture-status.txt").write_text("usage-limit\n", encoding="utf-8")
     return evidence
