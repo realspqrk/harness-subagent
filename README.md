@@ -28,7 +28,7 @@ Every coding agent is best at something. One vendor's model writes the cleanest 
 
 You stay in your agent. It becomes the parent. For each task it picks a CLI, writes a brief, runs that CLI in the background, reads the report, and tells you what it agrees with, what it does not, and what it will do next. The child is not an oracle: a model that reviews its own work repeats its own blind spots, and the parent's judgment is the point.
 
-**Built for long autonomous runs.** Once the skill is loaded, the agent routes every step on its own, round after round, without asking: the build to one model, the review to another vendor, the screenshots to a third, the icons to an image model. `/delegate` is the same thing started by hand. If you miss Cursor's Auto mode, this is probably the closest thing to it for terminal agents, except that it routes across vendors and runs on the subscriptions you already pay for.
+**Built for long autonomous runs.** Once the skill is loaded, the agent routes every step on its own, round after round, without asking: the build to one model, the review to another vendor, the screenshots to a third, the icons to an image model. `/delegate` is the same thing started by hand. If you miss Cursor's original idea of the best model for every step, this is probably the closest thing to it for terminal agents: [across vendors, on your own subscriptions](#the-cursor-idea-on-your-own-subscriptions).
 
 ## How a task gets routed
 
@@ -89,27 +89,34 @@ The ranks come from three kinds of evidence, read in December 2026: independent 
 > [!NOTE]
 > The matrix never picks `max` or `ultra` effort, Fable, Wonder Full, or Grok 4.7 Fast on its own. Those cost extra credits, need a higher plan, or cost double. Name them when you delegate, or add Fable to `allow` in your config to give it its ranked spots back. The shipped rows stop at `xhigh`, so allowing `max` matters only in a row of your own (`routes`).
 
-## What three $100 plans get you
+## The Cursor idea, on your own subscriptions
 
-Delegator works with whatever CLIs you already have, even just one. With one plan from each of the three big vendors, about $300 a month, every first pick in the matrix is covered except 3D asset files.
+Cursor's original promise was simple: the best model from every lab in one place, and something that picks the right one for each step. Delegator is probably the closest thing to that idea for terminal agents, with two differences. Each model runs inside its own vendor's agent, the harness it was tuned for. And the usage comes from subscriptions you own, which buy far more than the same money in API tokens.
+
+### How much usage $300 buys
+
+One plan from each of the three big vendors:
 
 | | Claude Max · $100 | ChatGPT Pro 100 · $100 | Google AI Ultra 5x · $99.99 |
 |---|---|---|---|
-| **CLI** | Claude Code | Codex | Antigravity (`agy`) |
+| **Agent** | Claude Code | Codex | Antigravity (`agy`) |
+| **Usage a month, at API prices** | **≈ $4,640** of Opus 5.5 (46×) | **≈ $1,025** of GPT-6.1 Sol (10×), measured before OpenAI doubled the Pro 100 allowance | **≈ $2,580** of Gemini 4 Neon (26×) |
 | **Models** | Opus 5.5, Sonnet 5.5, Haiku 5.5; Fable up to half the weekly limit | GPT-6.3 Astra, 6.2 Sol, 6.1 Terra, 6 Luna | Gemini 4 Neon, Carbon, Hydrogen; also Claude Opus and Sonnet |
 | **Limits** | 5× Pro, per 5 hours and per week | no 5-hour limit; a weekly allowance | 5× AI Pro; refills every 5 hours up to a weekly cap |
-| **Images in the CLI** | none | `$imagegen` (gpt-image-2); image turns use limits 3–5× faster | Nano Banana 3, transparent PNGs |
+| **Images in the agent** | none | `$imagegen` (gpt-image-2); image turns use limits 3–5× faster | Nano Banana 3, transparent PNGs |
 | **First pick in** | 5 rows: review, tests, docs, copy, translation (6 with Fable allowed: design) | 14 rows (13 with Fable allowed), among them implementation, long features, architecture, frontend, computer use, security | 4 rows: research, debugging, images, image edits |
 
-What that buys in practice:
+That is **over $8,000 of API usage a month for $300**, before the plans' own API credits, and every first pick in the matrix except 3D asset files. Delegator works with fewer plans too, even one; the matrix routes to whatever you have.
 
-- **A real second opinion every time.** Code one vendor wrote is reviewed by another.
-- **No dead stops.** When one CLI hits its limit, new tasks skip it until the reset and go to the next pick.
-- **The right model per step**, at an effort set by difficulty, without you picking.
+### Why three vendors make the loop better
 
-Heavy users in December 2026 described the same shape: the 5-hour cap is what they hit on Claude Max, Pro 100 is their pick for sessions that run past five hours, and Antigravity users rate Neon highly but say its limits are not yet close to Claude Max's. One careful session rarely runs out; parallel agents are what make $100 feel small on any vendor ([1](https://www.reddit.com/r/digialps/comments/1yaokdt/chatgpt_vs_claude_vs_gemini_usage_limits_straight/), [2](https://x.com/wellavelino/status/2132249617681244268), [3](https://news.ycombinator.com/item?id=50807558)). Grok Build ([X Subscription](https://docs.grok.com/x-subscription/pricing), Super at $100) and Muse Code ([every plan](https://dev.meta.ai/docs/muse-code/subscriptions) includes the 3D asset tool, from $5) route too.
+- **Every review is a second opinion.** Code one vendor wrote is reviewed by another, so the reviewer does not share the writer's blind spots. This release is an example: Claude wrote it, Codex Astra reviewed the code over three rounds and found 18 bugs, one of them a crash that a first-round fix had introduced, and Neon reviewed the docs over three rounds until both said "fully done".
+- **Three meters, not one.** Lanes run side by side on separate quotas, and when one plan hits its window the next round goes to the next pick instead of stopping. A loop that would stall overnight on one plan keeps going.
+- **The right model per step.** The build, the review, the screenshots and the icons each go to the model that is best at it, at an effort set by difficulty.
 
-<sub>Plans and prices as of 2026-12-14 from [claude.com/pricing](https://claude.com/pricing), [OpenAI's Pro plans](https://help.openai.com/en/articles/9793128-about-chatgpt-pro-plans), [Codex pricing](https://learn.chatgpt.com/docs/pricing), [Google AI plans](https://gemini.google/subscriptions/) and [Antigravity plans](https://antigravity.google/docs/plans). They change often; check before you buy.</sub>
+Heavy users describe the same shape: one careful session rarely runs out, while parallel agents make $100 feel small on any vendor; Pro 100 is their pick for sessions past five hours ([1](https://www.reddit.com/r/digialps/comments/1yaokdt/chatgpt_vs_claude_vs_gemini_usage_limits_straight/), [2](https://x.com/wellavelino/status/2132249617681244268), [3](https://news.ycombinator.com/item?id=50807558)). Grok Build ([X Subscription](https://docs.grok.com/x-subscription/pricing), Super at $100) and Muse Code ([every plan](https://dev.meta.ai/docs/muse-code/subscriptions) includes the 3D asset tool, from $5) route too.
+
+<sub>Usage figures: [Paweł Huryn's measurement](https://x.com/PawelHuryn/status/2123650574373605874), 19–20 Nov 2026 (ChatGPT Pro: 1 Oct), each plan's monthly allowance priced at public API list rates, assuming the whole week is usable. List-price value is not finished work. Plans and prices as of 2026-12-14 from [claude.com/pricing](https://claude.com/pricing), [OpenAI's Pro plans](https://help.openai.com/en/articles/9793128-about-chatgpt-pro-plans), [Codex pricing](https://learn.chatgpt.com/docs/pricing), [Google AI plans](https://gemini.google/subscriptions/) and [Antigravity plans](https://antigravity.google/docs/plans). They change often; check before you buy.</sub>
 
 ## It knows what you have
 
