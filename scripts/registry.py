@@ -13,10 +13,13 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+# Renamed from harness-subagent (v0.9.0): an old HARNESS_SUBAGENT_X still works as DELEGATOR_X.
+for _old in [k for k in os.environ if k.startswith("HARNESS_SUBAGENT_")]:
+    os.environ.setdefault("DELEGATOR_" + _old[len("HARNESS_SUBAGENT_"):], os.environ[_old])
 REGISTRY = json.loads((ROOT / "registry.json").read_text(encoding="utf-8"))
 HARNESSES = REGISTRY["harnesses"]
 WAIT_LIMIT = int(REGISTRY["wait_limit_seconds"])
-WAIT_BUFFER = int(os.environ.get("HARNESS_SUBAGENT_WAIT_BUFFER") or REGISTRY["wait_buffer_seconds"])
+WAIT_BUFFER = int(os.environ.get("DELEGATOR_WAIT_BUFFER") or REGISTRY["wait_buffer_seconds"])
 DOW = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
 
 
@@ -283,51 +286,56 @@ def run_checked(argv, timeout):
 
 
 def check_login(binary, spec):
+    """Return (state, text): text is the login command's output, for plan detection."""
     code, out, err = run_checked([binary, *spec["auth"]], 120)
+    text = out + "\n" + err
     expect = (spec.get("auth_expect") or "").casefold()
     if expect:
-        text = (out + "\n" + err).casefold()
-        found = expect in text and ("not " + expect) not in text
-        return "logged-in" if code == 0 and found else "not-logged-in"
-    return "logged-in" if code == 0 else "not-logged-in"
+        low = text.casefold()
+        found = expect in low and ("not " + expect) not in low
+        return ("logged-in" if code == 0 and found else "not-logged-in"), text
+    return ("logged-in" if code == 0 else "not-logged-in"), text
+
+
+def probe(name, spec):
+    """One CLI: {state, version, login, login_text, binary}. state: ok, missing, broken, not-logged-in."""
+    binary = shutil.which(spec["bin"])
+    if not binary:
+        return {"state": "missing", "version": "missing", "login": "-", "login_text": "", "binary": None}
+    version = "present"
+    if spec.get("version"):
+        code, out, err = run_checked([binary, *spec["version"]], 30)
+        if code != 0:
+            # Binary cannot start (e.g. a Windows npm shim reached from WSL); a login check would mislead.
+            return {"state": "broken", "version": "broken", "login": "-", "login_text": "", "binary": binary}
+        version = (out or err).strip().splitlines()[0] if (out or err).strip() else "ok"
+    login, text = "login-unknown", ""
+    if spec.get("auth"):
+        login, text = check_login(binary, spec)
+        if login != "logged-in":
+            # The first call after token expiry can report logged out while it silently refreshes (grok).
+            login, text = check_login(binary, spec)
+    state = "not-logged-in" if login == "not-logged-in" else "ok"
+    return {"state": state, "version": version, "login": login, "login_text": text, "binary": binary}
 
 
 def health(do_update):
     failed = False
     for name, spec in HARNESSES.items():
-        binary = shutil.which(spec["bin"])
-        if not binary:
-            print("%s\tmissing\t-\t-" % name)
+        info = probe(name, spec)
+        if info["state"] in ("missing", "broken"):
+            print("%s\t%s\t-\t-" % (name, info["state"]))
             failed = True
             continue
-        version = ""
-        if spec.get("version"):
-            code, out, err = run_checked([binary, *spec["version"]], 30)
-            if code != 0:
-                # Binary cannot start (e.g. a Windows npm shim reached from WSL); a login check would mislead.
-                print("%s\tbroken\t-\t-" % name)
-                failed = True
-                continue
-            version = (out or err).strip().splitlines()[0] if (out or err).strip() else "ok"
-        else:
-            version = "present"
-        auth_args = spec.get("auth") or []
-        if not auth_args:
-            login = "login-unknown"
-        else:
-            login = check_login(binary, spec)
-            if login != "logged-in":
-                # The first call after token expiry can report logged out while it silently refreshes (grok).
-                login = check_login(binary, spec)
-            if login != "logged-in":
-                failed = True
+        if info["state"] != "ok":
+            failed = True
         updated = "-"
         if do_update and spec.get("update"):
-            code, out, err = run_checked([binary, *spec["update"]], 300)
+            code, out, err = run_checked([info["binary"], *spec["update"]], 300)
             updated = "updated" if code == 0 else "update-failed"
             if code != 0:
                 failed = True
-        print("%s\t%s\t%s\t%s" % (name, version, login, updated))
+        print("%s\t%s\t%s\t%s" % (name, info["version"], info["login"], updated))
     raise SystemExit(1 if failed else 0)
 
 

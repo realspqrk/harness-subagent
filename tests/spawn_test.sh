@@ -2,8 +2,9 @@
 # Behavior checks for spawn.sh and the model registry. No live CLIs.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
-# The nested-spawn guard would refuse every dry-run inside a spawned child.
-unset HARNESS_SUBAGENT_RUN
+# The nested-spawn guard would refuse every dry-run inside a spawned child (old name too:
+# spawn.sh maps it back to DELEGATOR_RUN).
+unset DELEGATOR_RUN HARNESS_SUBAGENT_RUN
 
 # --- registry ---
 
@@ -176,8 +177,10 @@ run_cmd "$BASH_BIN" "$SPAWN" --model Sonnet --image "$ROOT/LICENSE" --project "$
 if [[ "$ec" -eq 2 && "$err" == *"only supported for codex"* ]]; then ok "--image is refused outside codex"; else fail_msg "--image on claude (exit=$ec err=$err)"; fi
 
 new_run
-run_cmd env HARNESS_SUBAGENT_RUN="$run" "$BASH_BIN" "$SPAWN" --model Astra --project "$ROOT" --run "$run" --dry-run
+run_cmd env DELEGATOR_RUN="$run" "$BASH_BIN" "$SPAWN" --model Astra --project "$ROOT" --run "$run" --dry-run
 if [[ "$ec" -eq 2 && "$err" == *"nested spawn refused"* ]]; then ok "nested spawn is refused"; else fail_msg "nested (exit=$ec err=$err)"; fi
+run_cmd env HARNESS_SUBAGENT_RUN="$run" "$BASH_BIN" "$SPAWN" --model Astra --project "$ROOT" --run "$run" --dry-run
+if [[ "$ec" -eq 2 && "$err" == *"nested spawn refused"* ]]; then ok "nested spawn is refused under the old variable name"; else fail_msg "nested old name (exit=$ec err=$err)"; fi
 
 # --- capture (stub CLIs on PATH) ---
 
@@ -349,13 +352,13 @@ fi
 # and a dry run must not delete it.
 proj="$(mktemp -d "${TMPDIR:-/tmp}/hs-proj.XXXXXX")"
 WORK+=("$proj")
-printf 'VERDICT — STALE\n' >"$proj/.harness-subagent-report-0b7e7c6e-1f2a-4c3d-9e8f-123456789abc.md"
+printf 'VERDICT — STALE\n' >"$proj/.delegate-report-0b7e7c6e-1f2a-4c3d-9e8f-123456789abc.md"
 new_run
 run_cmd "$BASH_BIN" "$SPAWN" --model Wonder --project "$proj" --run "$run" --dry-run
 new_run
 run_cmd env PATH="$STUBS:$PATH" "$BASH_BIN" "$SPAWN" --model Wonder --project "$proj" --run "$run"
 left="$(ls -A "$proj" | tr '\n' ' ')"
-if [[ "$ec" -eq 0 && "$(cat "$run/capture-status.txt")" == ok-report && "$(head -n 1 "$run/last.md")" == "VERDICT — MUSE_OK" && "$left" == ".harness-subagent-report-0b7e7c6e-1f2a-4c3d-9e8f-123456789abc.md " && -s "$run/session-id" ]]; then
+if [[ "$ec" -eq 0 && "$(cat "$run/capture-status.txt")" == ok-report && "$(head -n 1 "$run/last.md")" == "VERDICT — MUSE_OK" && "$left" == ".delegate-report-0b7e7c6e-1f2a-4c3d-9e8f-123456789abc.md " && -s "$run/session-id" ]]; then
   ok "capture: muse collects only its own in-project report"
 else
   fail_msg "capture muse (exit=$ec status=$(cat "$run/capture-status.txt" 2>/dev/null) last=$(head -c 200 "$run/last.md" 2>/dev/null) err=$err stderr=$(cat "$run/stderr.log" 2>/dev/null) left=$left)"
@@ -417,7 +420,7 @@ except Exception:
 print("" if value is None else str(value).lower() if isinstance(value, bool) else value)
 PY
 }
-cooloff_files() { ls "$HARNESS_SUBAGENT_STATE/cooloff" 2>/dev/null | grep -c '\.json$' || true; }
+cooloff_files() { ls "$DELEGATOR_STATE/cooloff" 2>/dev/null | grep -c '\.json$' || true; }
 
 # agy plan quota (2026-12-01): 429 on stderr was misread as no-verdict. --limit-retry
 # suppresses the wait here; the wait itself is tested below.
@@ -443,7 +446,7 @@ else
 fi
 
 # A cool-off past its reset is ignored.
-"$PYTHON" - "$HARNESS_SUBAGENT_STATE/cooloff" <<'PY'
+"$PYTHON" - "$DELEGATOR_STATE/cooloff" <<'PY'
 import json, pathlib, sys
 for path in pathlib.Path(sys.argv[1]).glob("*.json"):
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -456,7 +459,7 @@ if [[ "$ec" -ne 75 && -s "$run/events.jsonl" ]]; then ok "cool-off: an expired c
 
 # With a saved session, a short reset waits once and resumes that same conversation.
 new_run
-run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/agy-429" STUB_RESET=1s HARNESS_SUBAGENT_WAIT_BUFFER=0 "$BASH_BIN" "$SPAWN" --backend agy --model quota-b --project "$ROOT" --run "$run" --loop L1 --round 3
+run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/agy-429" STUB_RESET=1s DELEGATOR_WAIT_BUFFER=0 "$BASH_BIN" "$SPAWN" --backend agy --model quota-b --project "$ROOT" --run "$run" --loop L1 --round 3
 if [[ "$ec" -eq 0 && "$(cat "$run/capture-status.txt")" == ok && "$(head -n 1 "$run/last.md")" == "VERDICT — RESUMED" \
    && "$err" == *"waiting 1s then resuming 11111111-2222-4333-8444-555555555555"* && "$(field "$run" resumed)" == true \
    && "$(field "$run" tokens.input)" == 10 ]]; then
@@ -485,7 +488,7 @@ sleep 0.3
 env PATH="$STUBS:$PATH" STUB_TRUSTED=true STUB_SLEEP=0 "$BASH_BIN" "$SPAWN" --model "Grok 4.7" --project "$proj" --run "$run_b" >/dev/null 2>&1 && ec_b=0 || ec_b=$?
 wait "$pid_a" && ec_a=0 || ec_a=$?
 if [[ "$ec_a" -eq 0 && "$ec_b" -eq 0 && "$(cat "$run_a/capture-status.txt")" == ok && "$(cat "$run_b/capture-status.txt")" == ok \
-   && -z "$(ls -A "$proj" | grep harness-subagent-brief || true)" ]]; then
+   && -z "$(ls -A "$proj" | grep delegate-brief || true)" ]]; then
   ok "grok: parallel runs in one project use separate prompt copies"
 else
   fail_msg "grok race (a=$ec_a b=$ec_b a_err=$(cat "$run_a/stderr.log" 2>/dev/null) b_err=$(cat "$run_b/stderr.log" 2>/dev/null))"
@@ -552,11 +555,26 @@ else
   fail_msg "ledger (stats=$stats loops=$loops active=$out)"
 fi
 new_run
-run_cmd env HARNESS_SUBAGENT_LEDGER=0 PATH="$STUBS:$PATH" STUB_OUT='VERDICT — X' "$BASH_BIN" "$SPAWN" --model Sonnet --tag nolog --project "$ROOT" --run "$run"
-if ! grep -q '"nolog"' "$HARNESS_SUBAGENT_STATE/runs.jsonl" && [[ "$(field "$run" failure_class)" == none ]]; then
-  ok "ledger: HARNESS_SUBAGENT_LEDGER=0 keeps status.json but writes no ledger line"
+run_cmd env DELEGATOR_LEDGER=0 PATH="$STUBS:$PATH" STUB_OUT='VERDICT — X' "$BASH_BIN" "$SPAWN" --model Sonnet --tag nolog --project "$ROOT" --run "$run"
+if ! grep -q '"nolog"' "$DELEGATOR_STATE/runs.jsonl" && [[ "$(field "$run" failure_class)" == none ]]; then
+  ok "ledger: DELEGATOR_LEDGER=0 keeps status.json but writes no ledger line"
 else
   fail_msg "ledger opt-out"
+fi
+new_run
+run_cmd env HARNESS_SUBAGENT_LEDGER=0 PATH="$STUBS:$PATH" STUB_OUT='VERDICT — X' "$BASH_BIN" "$SPAWN" --model Sonnet --tag oldname --project "$ROOT" --run "$run"
+if [[ "$ec" -eq 0 ]] && ! grep -q '"oldname"' "$DELEGATOR_STATE/runs.jsonl"; then
+  ok "rename: the old HARNESS_SUBAGENT_LEDGER name still works"
+else
+  fail_msg "old env name (exit=$ec)"
+fi
+new_run
+# A value that spans lines must not be read as a variable name.
+run_cmd env MULTILINE=$'hello\nHARNESS_SUBAGENT_RUN=fake\nend' PATH="$STUBS:$PATH" STUB_OUT='VERDICT — X' "$BASH_BIN" "$SPAWN" --model Sonnet --tag multiline --project "$ROOT" --run "$run"
+if [[ "$ec" -eq 0 ]]; then
+  ok "rename: a multi-line env value is not taken for an old variable name"
+else
+  fail_msg "multi-line env value (exit=$ec)"
 fi
 
 # --- supervisor: wall clock, cancellation, concurrency slots (scripts/supervise.py) ---
@@ -578,7 +596,7 @@ fi
 # CLI tree must not live on (before v0.8 the native grandchild kept running on Git Bash).
 new_run
 mark="$run/grandchild-ran"
-env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — ORPHAN' STUB_SLEEP=20 STUB_MARK="$mark" STUB_PYTHON="$PYTHON" STUB_READY="$run/ready" HARNESS_SUBAGENT_SUPERVISE=1 \
+env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — ORPHAN' STUB_SLEEP=20 STUB_MARK="$mark" STUB_PYTHON="$PYTHON" STUB_READY="$run/ready" DELEGATOR_SUPERVISE=1 \
   "$BASH_BIN" "$SPAWN" --model Sonnet --project "$ROOT" --run "$run" >/dev/null 2>&1 & spawn_pid=$!
 started=0; wait_for "$run/ready" && started=1
 kill -KILL "$spawn_pid" 2>/dev/null || true
@@ -590,7 +608,7 @@ if [[ "$started" -eq 1 && ! -e "$mark" ]]; then ok "cancel: killing spawn.sh end
 new_run 'Quote " glob *.md path /tmp/x C:\back\slash $HOME `tick` & | ; <>
 second line'
 argv_out="$run/argv-seen"
-run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/agy-429" STUB_ARGV_OUT="$argv_out" HARNESS_SUBAGENT_SUPERVISE=1 \
+run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/agy-429" STUB_ARGV_OUT="$argv_out" DELEGATOR_SUPERVISE=1 \
   "$BASH_BIN" "$SPAWN" --backend agy --model argv-a --project "$ROOT" --run "$run" --limit-retry
 same="$("$PYTHON" - "$run/prompt.md" "$argv_out" <<'PY'
 import sys
@@ -600,17 +618,17 @@ PY
 )"
 if [[ "$same" == True ]]; then ok "supervised agy: the prompt argument arrives byte for byte"; else fail_msg "argv identity (prompt=$(cat "$run/prompt.md") seen=$(cat "$argv_out" 2>/dev/null))"; fi
 
-# HARNESS_SUBAGENT_MAX_CLAUDE=1: a second run waits for the slot or gives up with exit 75.
+# DELEGATOR_MAX_CLAUDE=1: a second run waits for the slot or gives up with exit 75.
 new_run; slot_a="$run"
-env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — A' STUB_SLEEP=6 STUB_READY="$slot_a/ready" HARNESS_SUBAGENT_MAX_CLAUDE=1 \
+env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — A' STUB_SLEEP=6 STUB_READY="$slot_a/ready" DELEGATOR_MAX_CLAUDE=1 \
   "$BASH_BIN" "$SPAWN" --model Sonnet --project "$ROOT" --run "$slot_a" >/dev/null 2>&1 & pid_a=$!
 wait_for "$slot_a/ready" || true
 new_run; slot_b="$run"
-run_cmd env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — B' HARNESS_SUBAGENT_MAX_CLAUDE=1 HARNESS_SUBAGENT_SLOT_WAIT=0 \
+run_cmd env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — B' DELEGATOR_MAX_CLAUDE=1 DELEGATOR_SLOT_WAIT=0 \
   "$BASH_BIN" "$SPAWN" --model Sonnet --project "$ROOT" --run "$slot_b"
 ec_b=$ec; err_b=$err
 new_run; slot_c="$run"
-run_cmd env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — C' HARNESS_SUBAGENT_MAX_CLAUDE=1 HARNESS_SUBAGENT_SLOT_WAIT=30 \
+run_cmd env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — C' DELEGATOR_MAX_CLAUDE=1 DELEGATOR_SLOT_WAIT=30 \
   "$BASH_BIN" "$SPAWN" --model Sonnet --project "$ROOT" --run "$slot_c"
 wait "$pid_a" && ec_a=0 || ec_a=$?
 waited="$("$PYTHON" -c 'import json, sys; print(json.load(open(sys.argv[1]))["slot_wait_s"])' "$slot_c/supervise.json" 2>/dev/null || echo 0)"
@@ -625,12 +643,12 @@ fi
 # A run queued for a slot re-checks the cool-off once it holds the slot: the run ahead of it
 # may have hit the limit while it waited.
 new_run; slot_a="$run"
-env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — A' STUB_SLEEP=4 STUB_READY="$slot_a/ready" HARNESS_SUBAGENT_MAX_CLAUDE=1 \
+env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — A' STUB_SLEEP=4 STUB_READY="$slot_a/ready" DELEGATOR_MAX_CLAUDE=1 \
   "$BASH_BIN" "$SPAWN" --model Sonnet --project "$ROOT" --run "$slot_a" >/dev/null 2>&1 & pid_a=$!
 wait_for "$slot_a/ready" || true
 new_run
 (wait_for "$run/status.json" running && "$PYTHON" -c 'import sys, time; sys.path.insert(0, sys.argv[1]); import runs; runs.set_cooloff("claude", "claude-sonnet-5-5", time.time() + 600, "test", "slot-a")' "$ROOT/scripts") &
-run_cmd env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — Q' HARNESS_SUBAGENT_MAX_CLAUDE=1 HARNESS_SUBAGENT_SLOT_WAIT=30 \
+run_cmd env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — Q' DELEGATOR_MAX_CLAUDE=1 DELEGATOR_SLOT_WAIT=30 \
   "$BASH_BIN" "$SPAWN" --model Sonnet --project "$ROOT" --run "$run"
 wait "$pid_a" || true
 if [[ "$ec" -eq 75 && "$(field "$run" failure_class)" == usage_limit && "$(field "$run" supervise_reason)" == cooloff \
@@ -639,16 +657,16 @@ if [[ "$ec" -eq 75 && "$(field "$run" failure_class)" == usage_limit && "$(field
 else
   fail_msg "queued cool-off (exit=$ec json=$(cat "$run/status.json" 2>/dev/null) last=$(head -c 200 "$run/last.md" 2>/dev/null))"
 fi
-rm -f "$HARNESS_SUBAGENT_STATE"/cooloff/claude--*
+rm -f "$DELEGATOR_STATE"/cooloff/claude--*
 
 # The real order: A hits a 429 and frees its slot before runs.py records the cool-off.
 # B, queued behind it, must wait for A to finish and then not launch.
 new_run; slot_a="$run"
-env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/agy-429" STUB_SLEEP=3 STUB_READY="$slot_a/ready" HARNESS_SUBAGENT_MAX_AGY=1 \
+env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/agy-429" STUB_SLEEP=3 STUB_READY="$slot_a/ready" DELEGATOR_MAX_AGY=1 \
   "$BASH_BIN" "$SPAWN" --backend agy --model handoff-a --project "$ROOT" --run "$slot_a" --limit-retry >/dev/null 2>&1 & pid_a=$!
 wait_for "$slot_a/ready" || true
 new_run
-run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/agy-429" HARNESS_SUBAGENT_MAX_AGY=1 HARNESS_SUBAGENT_SLOT_WAIT=30 \
+run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/agy-429" DELEGATOR_MAX_AGY=1 DELEGATOR_SLOT_WAIT=30 \
   "$BASH_BIN" "$SPAWN" --backend agy --model handoff-a --project "$ROOT" --run "$run" --limit-retry
 wait "$pid_a" || true
 if [[ "$ec" -eq 75 && "$(field "$run" supervise_reason)" == cooloff && ! -s "$run/events.jsonl" ]]; then
@@ -656,7 +674,7 @@ if [[ "$ec" -eq 75 && "$(field "$run" supervise_reason)" == cooloff && ! -s "$ru
 else
   fail_msg "slot hand-off (exit=$ec reason=$(field "$run" supervise_reason) events=$(wc -c <"$run/events.jsonl" 2>/dev/null))"
 fi
-rm -f "$HARNESS_SUBAGENT_STATE"/cooloff/agy--handoff*
+rm -f "$DELEGATOR_STATE"/cooloff/agy--handoff*
 
 # agy effort-suffixed ids share one cool-off with the base id: one quota.
 same_key="$("$PYTHON" -c 'import sys; sys.path.insert(0, sys.argv[1]); import runs; print(runs.cooloff_path("agy", "gemini-4-neon-high") == runs.cooloff_path("agy", "gemini-4-neon"))' "$ROOT/scripts")"
@@ -669,11 +687,11 @@ if [[ "$out" == *"--print-timeout 31m"* ]]; then ok "agy: --timeout 1800 lifts -
 
 # A run waiting out a usage limit holds no slot, so a cap of 1 cannot deadlock its resume.
 new_run; wait_run="$run"
-env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/agy-429" STUB_RESET=3s HARNESS_SUBAGENT_WAIT_BUFFER=0 HARNESS_SUBAGENT_MAX_AGY=1 \
+env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/agy-429" STUB_RESET=3s DELEGATOR_WAIT_BUFFER=0 DELEGATOR_MAX_AGY=1 \
   "$BASH_BIN" "$SPAWN" --backend agy --model quota-c --project "$ROOT" --run "$wait_run" --timeout 2 >/dev/null 2>"$wait_run/bg.err" & pid_w=$!
 wait_for "$wait_run/bg.err" "usage limit, waiting" || true
 new_run
-run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/agy-429" HARNESS_SUBAGENT_MAX_AGY=1 HARNESS_SUBAGENT_SLOT_WAIT=0 \
+run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/agy-429" DELEGATOR_MAX_AGY=1 DELEGATOR_SLOT_WAIT=0 \
   "$BASH_BIN" "$SPAWN" --backend agy --model quota-d --project "$ROOT" --run "$run" --limit-retry
 wait "$pid_w" && ec_w=0 || ec_w=$?
 if [[ "$ec" -ne 75 && "$ec_w" -eq 0 && "$(head -n 1 "$wait_run/last.md")" == "VERDICT — RESUMED" ]]; then
@@ -743,7 +761,7 @@ if [[ "$got" == "wait 1215" ]]; then ok "limit: next log line is not a duration 
 classes="$("$PYTHON" - "$ROOT/scripts" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1])
-import harness_registry as reg
+import registry as reg
 cases = [
     ('{"type":"error","error":{"type":"rate_limit_error","message":"Too fast"}}', "usage_limit"),
     ('{"error":{"code":"usage_limit_reached"}}', "usage_limit"),
@@ -812,7 +830,7 @@ fi
 new_run; ext_run="$run"
 (wait_for "$ext_run/bg.err" "usage limit, waiting" && "$PYTHON" -c 'import sys, time; sys.path.insert(0, sys.argv[1]); import runs; runs.set_cooloff("agy", "quota-r", time.time() + 4, "test", "peer")' "$ROOT/scripts") &
 ext_start=$SECONDS
-env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/agy-429" STUB_RESET=1s HARNESS_SUBAGENT_WAIT_BUFFER=0 \
+env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/agy-429" STUB_RESET=1s DELEGATOR_WAIT_BUFFER=0 \
   "$BASH_BIN" "$SPAWN" --backend agy --model quota-r --project "$ROOT" --run "$ext_run" >/dev/null 2>"$ext_run/bg.err" && ec=0 || ec=$?
 if [[ "$ec" -eq 0 && "$(head -n 1 "$ext_run/last.md")" == "VERDICT — RESUMED" && "$(cat "$ext_run/bg.err")" == *"cool-off extended"* \
    && $((SECONDS - ext_start)) -ge 3 ]]; then
@@ -837,9 +855,9 @@ if [[ "$(field "$run" failure_class)" == permission_error && "$(cat "$run/last.m
 else
   fail_msg "permission hint (last=$(tail -c 300 "$run/last.md"))"
 fi
-rm -f "$HARNESS_SUBAGENT_STATE"/cooloff/agy--quota-r*
+rm -f "$DELEGATOR_STATE"/cooloff/agy--quota-r*
 
-got="$(HARNESS_SUBAGENT_WAIT_BUFFER=0 "$PYTHON" -c 'import sys; sys.path.insert(0, sys.argv[1]); import harness_registry as reg; from datetime import datetime; print(reg.limit_decision("Rate limited. Try again at 2026-09-22T12:00:03", datetime(2026, 9, 22, 12, 0, 0, 200000)))' "$ROOT/scripts")"
+got="$(DELEGATOR_WAIT_BUFFER=0 "$PYTHON" -c 'import sys; sys.path.insert(0, sys.argv[1]); import registry as reg; from datetime import datetime; print(reg.limit_decision("Rate limited. Try again at 2026-09-22T12:00:03", datetime(2026, 9, 22, 12, 0, 0, 200000)))' "$ROOT/scripts")"
 if [[ "$got" == "wait 3" ]]; then ok "limit: a fractional wait rounds up, never waking before the reset"; else fail_msg "limit ceil (got '$got')"; fi
 
 

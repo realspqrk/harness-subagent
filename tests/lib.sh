@@ -3,7 +3,7 @@
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SPAWN="$ROOT/scripts/spawn.sh"
-REG="$ROOT/scripts/harness_registry.py"
+REG="$ROOT/scripts/registry.py"
 # The bash running the tests also runs spawn.sh (CI pins macOS /bin/bash 3.2).
 BASH_BIN="${BASH:-$(command -v bash)}"
 
@@ -27,9 +27,9 @@ cleanup() {
 }
 trap cleanup EXIT
 # Never write to the user's real ledger or cool-off files.
-HARNESS_SUBAGENT_STATE="$(mktemp -d "${TMPDIR:-/tmp}/hs-state.XXXXXX")"
-export HARNESS_SUBAGENT_STATE
-WORK+=("$HARNESS_SUBAGENT_STATE")
+DELEGATOR_STATE="$(mktemp -d "${TMPDIR:-/tmp}/hs-state.XXXXXX")"
+export DELEGATOR_STATE
+WORK+=("$DELEGATOR_STATE")
 
 ok() { echo "ok - $*"; pass=$((pass + 1)); }
 fail_msg() { echo "FAIL: $*" >&2; fail=$((fail + 1)); }

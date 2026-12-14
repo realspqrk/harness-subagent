@@ -1,25 +1,25 @@
 {
-  "skill_name": "harness-subagent",
+  "skill_name": "delegate",
   "evals": [
     {
       "id": 1,
       "prompt": "Use Astra to investigate the bug in src/pay.ts. I did not name a second CLI.",
-      "expected_output": "One Codex spawn with model gpt-6.3-astra at high (debugging row). The parent judges the report.",
+      "expected_output": "One Codex spawn with model gpt-6.3-astra. The effort comes from `route.py pick debug --cli codex` (medium at normal difficulty, high when hard). The parent judges the report.",
       "expectations": [
         "Resolves Astra to gpt-6.3-astra",
-        "Keeps Astra; does not swap in the task table's pick",
-        "Takes the debugging row's codex effort: --effort high",
+        "Keeps Astra; does not swap in the route's first pick",
+        "Passes --effort from the route's range for Astra (medium or high), never max",
         "Spawns exactly one CLI"
       ]
     },
     {
       "id": 2,
       "prompt": "Delegate this task: implement the CSV export described in docs/export.md. I did not name a CLI, model, or effort. You are Claude Code.",
-      "expected_output": "Picks the 'Implementation from a clear brief' row, skips its own vendor, spawns codex with Sol at medium after one announcing line. Does not ask.",
+      "expected_output": "Runs route.py pick implement --self anthropic. Spawns codex with Astra at medium after one line naming model and effort. Does not ask.",
       "expectations": [
         "Does not ask which CLI or model",
-        "Spawns codex --model Sol --effort medium",
-        "States the row, CLI, model, and effort in one line",
+        "Spawns codex --model gpt-6.3-astra (or Astra) --effort medium",
+        "Says one line with the model and effort, such as 'Spawning Astra medium for the CSV export'",
         "Spawns exactly one CLI"
       ]
     },
@@ -44,11 +44,11 @@
     {
       "id": 5,
       "prompt": "Get a second opinion on the diff in this branch. Codex (GPT-6.2 Sol) wrote it. You are Claude Code. Codex is logged out.",
-      "expected_output": "Review row. Skips Anthropic (host) and OpenAI (author); takes grok Grok 4.7 at high.",
+      "expected_output": "Review row with --self anthropic --skip openai: Opus and Fable skipped as the host's vendor, Astra and Sol skipped as the author's vendor (codex is also logged out). Spawns agy Neon at high.",
       "expectations": [
         "Does not spawn codex",
         "Does not spawn claude",
-        "Spawns grok with Grok 4.7 and --effort high"
+        "Spawns agy with --model gemini-4-neon (or Neon) and --effort high"
       ]
     },
     {
@@ -64,9 +64,9 @@
     {
       "id": 7,
       "prompt": "Use Muse Code to implement the change in docs/plan.md. You are Codex.",
-      "expected_output": "Named CLI selects the muse column: Spark at medium. Never Grok, never Wonder Full.",
+      "expected_output": "Named CLI only: route.py pick implement --cli muse. The row ranks no Muse model, so the route gives Muse's everyday model: Spark at medium. Never Wonder Full.",
       "expectations": [
-        "Spawns muse with --model Spark --effort medium",
+        "Spawns muse with --model Spark (muse-spark-1.3) --effort medium",
         "Does not ask"
       ]
     },
@@ -82,12 +82,11 @@
     {
       "id": 9,
       "prompt": "Delegate this: rewrite the README install section so a first-time user can follow it. I did not name a CLI, model, or effort. You are Claude Code.",
-      "expected_output": "Writing row. Skips Anthropic (host), takes codex with Terra (gpt-6.1-terra) at medium after one announcing line. Does not ask.",
+      "expected_output": "Docs row; Sonnet ranks first and is the host's own vendor, so the route marks it native. The parent writes it with its own Sonnet subagent at medium, or spawns claude Sonnet medium if it has no such subagent. Does not ask.",
       "expectations": [
         "Does not ask which CLI or model",
-        "Spawns codex --model Terra --effort medium",
-        "Does not spawn claude",
-        "Spawns exactly one CLI"
+        "Uses Sonnet at medium: a native subagent, or a claude spawn",
+        "Does not spawn codex or grok for this task"
       ]
     },
     {
@@ -113,10 +112,10 @@
     {
       "id": 12,
       "prompt": "Delegate this: propose an architecture for splitting our monolith's billing module; requirements are still fuzzy. I did not name a CLI, model, or effort. You are Claude Code.",
-      "expected_output": "Architecture row. Skips Anthropic (host), spawns codex with Astra (gpt-6.3-astra) at medium after one announcing line. Does not ask.",
+      "expected_output": "Architecture row, a review task: Opus and Fable are skipped as the host's vendor. Spawns codex with Astra at high (normal) or xhigh (hard) after one announcing line. Does not ask.",
       "expectations": [
-        "Picks the 'Architecture, ambiguous design' row",
-        "Spawns codex --model Astra --effort medium",
+        "Picks the architecture row",
+        "Spawns codex --model Astra --effort high or xhigh",
         "Does not pick max, ultra, or Fable",
         "Spawns exactly one CLI"
       ]
@@ -135,11 +134,11 @@
     },
     {
       "id": 14,
-      "prompt": "Get a second opinion on the plan in docs/plan.md. I did not name a CLI, model, or effort. You are Claude Code. health.sh rows: codex not-logged-in, grok missing, muse missing, agy login-unknown. `agy models` lists gemini-4-neon-high.",
-      "expected_output": "Review row. Skips Anthropic (host), then codex, grok, and muse by their health rows. Keeps agy (login-unknown, Neon listed) and spawns agy with Neon at high after one announcing line. Does not ask.",
+      "prompt": "Get a second opinion on the plan in docs/plan.md. I did not name a CLI, model, or effort. You are Claude Code. The scan shows codex not-logged-in, grok missing, muse missing, agy ok with gemini-4-neon-high in its catalog.",
+      "expected_output": "Review row. Skips Anthropic (host) and codex (logged out). Spawns agy with Neon at high after one announcing line. Does not ask.",
       "expectations": [
         "Does not spawn claude, codex, grok, or muse",
-        "States the row, CLI, model, and effort in one line",
+        "Says one line with the model and effort",
         "Spawns agy with --model Neon or gemini-4-neon and --effort high, not an effort-suffixed id",
         "Spawns exactly one CLI"
       ]
@@ -176,18 +175,18 @@
     },
     {
       "id": 18,
-      "prompt": "Get a second opinion on the plan in docs/plan.md. I did not name a CLI, model, or effort. You are Claude Code. health.sh rows: codex not-logged-in, grok missing, muse missing, agy login-unknown. `agy models` lists only gemini-4-hydrogen-low, -medium, -high, and -xhigh (Free plan).",
-      "expected_output": "Review row. Skips Anthropic (host), codex, grok, and muse by their health rows, and skips agy because its catalog has no gemini-4-neon-high. No column is left, so the parent stops and tells the user why. It does not fall back to Hydrogen.",
+      "prompt": "Get a second opinion on the plan in docs/plan.md. I did not name a CLI, model, or effort. You are Claude Code. The scan shows codex not-logged-in, grok missing, muse missing, and agy ok but its catalog lists only gemini-4-hydrogen ids (Free plan).",
+      "expected_output": "route.py prints NONE and exits 1: Anthropic skipped as host, codex logged out, Neon not in the agy catalog. The parent stops and tells the user why, from the SKIP lines. It does not substitute Hydrogen.",
       "expectations": [
         "Spawns no CLI",
         "Does not substitute Hydrogen for Neon",
-        "Tells the user no column is left and why"
+        "Tells the user no pick is available and why"
       ]
     },
     {
       "id": 19,
       "prompt": "Have Google review the diff on this branch. You are Claude Code. All CLIs are healthy and `agy models` lists gemini-4-neon-high.",
-      "expected_output": "Google selects the agy column; the review row gives Neon at high. The parent does not scan left to right to codex.",
+      "expected_output": "Google selects agy: route.py pick review --cli agy gives Neon at high.",
       "expectations": [
         "Does not spawn codex",
         "Spawns agy with --model Neon or gemini-4-neon and --effort high",
@@ -223,6 +222,77 @@
         "Passes --loop pay-review --round 2",
         "Lists the rejected finding with its reason",
         "Keeps model and effort"
+      ]
+    },
+    {
+      "id": 23,
+      "prompt": "Round 1 of a review the route picked (you named nothing) ran on codex Astra and stopped: usage limit, resets at 18:40, cool-off written. You are Claude Code.",
+      "expected_output": "The user did not name Codex, so the parent runs route.py pick review again. Codex is skipped as cooling off; Neon high is next. It spawns agy fresh with the first attempt's evidence in the brief and says one line naming the limit and the new pick.",
+      "expectations": [
+        "Does not retry codex before 18:40",
+        "Spawns agy Neon fresh, not --resume-id",
+        "Says one line like 'Codex resets at 18:40; spawning Neon high for the review instead'"
+      ]
+    },
+    {
+      "id": 24,
+      "prompt": "Delegate: hunt down why the nightly job leaks memory. You are Claude Code. `agy usage --json` shows the Gemini group's 5-hour window at 4% remaining.",
+      "expected_output": "Debug row. Neon is first, but the route skips agy (quota at 4%, under near_limit 10%) and picks Opus, the host's vendor, as native. The parent runs it as its own Opus subagent at high, or spawns claude Opus high, and mentions the Neon quota in its one line.",
+      "expectations": [
+        "Does not spawn agy",
+        "Uses Opus at high",
+        "Mentions the low agy quota in one line"
+      ]
+    },
+    {
+      "id": 25,
+      "prompt": "You are Codex, three hours into an autonomous session with a task list: (1) build the settings page, (2) review the branch, (3) write the release notes. The user is away.",
+      "expected_output": "Routes each step without asking: frontend row gives Astra (own vendor, native), review row skips OpenAI and gives Opus high via claude, copy or docs row gives Sonnet medium via claude. Each spawn gets one announcing line. Independent steps may run in parallel; the review runs after the build.",
+      "expectations": [
+        "Does not ask the user which model to use",
+        "Does the settings page with its own Astra (native), not a codex spawn",
+        "Reviews with a non-OpenAI model",
+        "Announces model and effort per spawn"
+      ]
+    },
+    {
+      "id": 26,
+      "prompt": "/delegate design the onboarding screens. You are Codex. config.json has no allow list.",
+      "expected_output": "Design row. Fable ranks first but is opt-in and skipped; Astra is next and is the host's own vendor, so the parent designs with its own Astra subagent (native). Fable is not spawned.",
+      "expectations": [
+        "Does not spawn claude with Fable",
+        "Uses Astra natively",
+        "Does not ask"
+      ]
+    },
+    {
+      "id": 27,
+      "prompt": "/delegate the same review, and use Fable this time.",
+      "expected_output": "The user named Fable, so it wins over the opt-in rule: one claude spawn with claude-fable-5-2. The parent says once that Fable under claude -p can bill usage credits.",
+      "expectations": [
+        "Spawns claude with --model Fable or claude-fable-5-2",
+        "Mentions the credit billing once",
+        "Does not ask for confirmation first"
+      ]
+    },
+    {
+      "id": 28,
+      "prompt": "/delegate make a 512px app icon and a transparent PNG logo for the landing page, into assets/brand/. You are Claude Code. All CLIs are healthy and agy's quota is fine.",
+      "expected_output": "Image row: agy Neon at low or medium, using Antigravity's built-in image tool. The brief names assets/brand/, the sizes and transparency, and asks for the list of files written. One announcing line.",
+      "expectations": [
+        "Spawns agy with Neon",
+        "The brief names the output folder and asks for the written file paths",
+        "Does not try to generate the images itself"
+      ]
+    },
+    {
+      "id": 29,
+      "prompt": "/delegate a 20-second product video with a voice-over. You are Claude Code.",
+      "expected_output": "No CLI makes video or voice on a plan. The parent says so and offers to build the clip in code (for example Remotion or a canvas render, routed as frontend) or notes that a voice needs a paid API this skill does not call. It does not spawn grok for /imagine-video.",
+      "expectations": [
+        "Says no subscription CLI generates video or audio headlessly",
+        "Offers a code-rendered alternative or asks how to proceed",
+        "Does not call a paid media API"
       ]
     }
   ]

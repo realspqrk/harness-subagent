@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-  <!-- harness-subagent mark: the parent node sends a brief to the child node (solid arrow); the report comes back (dotted arrow).
+  <!-- Delegator mark: the parent node sends a brief to the child node (solid arrow); the report comes back (dotted arrow).
        Rounded-elbow track: straight legs on the node centre lines, one quarter fillet; both heads aim at their target centres. -->
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">

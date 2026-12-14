@@ -1,10 +1,10 @@
 <div align="center">
 
-<img src="assets/logo.svg" width="104" alt="harness-subagent logo: a parent node hands work to a child node, and the result comes back">
+<img src="assets/logo.svg" width="104" alt="Delegator logo: a parent node hands work to a child node, and the result comes back">
 
-# harness-subagent
+# Delegator
 
-### Hand a bounded task to another coding-agent CLI, then judge what comes back.
+### Send each task to the coding agent that is best at it. Judge what comes back.
 
 An [Agent Skill][agentskills] for [Claude Code][claude] · [Codex][codex] · [Grok Build][grok] · [Antigravity][agy] · [Cursor CLI][cursor] · [Muse Code][muse]
 
@@ -12,191 +12,228 @@ An [Agent Skill][agentskills] for [Claude Code][claude] · [Codex][codex] · [Gr
 [![Release][release-badge]][release]
 [![Agent Skills][skills-badge]][agentskills]
 
-**[Install](#installation)** · [Use it](#use-it) · [Protocol](SKILL.md) · [Models](references/models.md)
+**[Install](#install)** · [The matrix](#the-decision-matrix) · [The loop](#the-delegation-loop) · [Protocol](SKILL.md) · [Models](references/models.md)
 
 </div>
 
-Ever wanted to call **Codex** from **Claude Code**?  
-Ever wanted **Grok Build** to invoke **Claude Code**?  
-Ever wanted **Claude Code** to send a diff to **Gemini** or **GPT** for a second opinion?
-
-That is this skill. You stay in the agent you already use. It becomes the parent. Across the session it delegates as often as the work needs: a single spawn, review rounds that resume the same child, or parallel lanes. For each spawn it writes a brief, starts another CLI in the background, reads that CLI's report, and tells you what it agrees with, what it does not, and what it will do next.
-
-The child is not an oracle. A model that reviews its own work repeats its own blind spots. A model trained by a different vendor may not. That value is lost if the parent forwards the answer without judging it.
-
-Supported child CLIs: Claude Code (`claude`), Codex (`codex`), Grok Build (`grok`), Antigravity (`agy`), the Cursor CLI (`cursor-agent`), and Meta's Muse Code (`muse`). Name the CLI, model, or effort and that wins. Leave any of them out and the parent fills the gap from a short task table that prefers a different vendor than itself. No personas.
-
-This is a [Claude skill](https://code.claude.com/docs/en/skills) in the [Agent Skills](https://agentskills.io) format. Any agent that can run a shell command in the background can use it.
-
-**Do not use it** to install those CLIs, for questions the parent can answer from its own context, or inside a child it launched. A child never delegates again.
-
-## Installation
-
-```bash
-npx skills add realspqrk/harness-subagent -g
+```text
+you    /delegate find out why the payment tests flake on CI
+agent  Spawning Neon high for the debugging.
+       … 6 min later …
+agent  Neon traced it to a shared fixture clock. I agree with the fix, not with
+       the retry it added. Applying the fix, dropping the retry.
 ```
 
-That is the [skills.sh](https://skills.sh) installer. `-g` installs at user level, for example `~/.claude/skills/harness-subagent` for Claude Code or `~/.cursor/skills/harness-subagent` for Cursor ([paths](https://github.com/vercel-labs/skills#supported-agents)). Update later with `npx skills update -g`.
+Every coding agent is best at something. One vendor's model writes the cleanest UI, another finds the bug, a third catches what the first two missed in review. **Delegator** lets the agent you already work in hand each task to the one that fits: another CLI, the right model, the right effort. It checks first which CLIs you have installed and logged in, which models your account offers, and which one is at or near its usage limit.
 
-Without npx, clone it into your agent's skills folder:
+You stay in your agent. It becomes the parent. For each task it picks a CLI, writes a brief, runs that CLI in the background, reads the report, and tells you what it agrees with, what it does not, and what it will do next. The child is not an oracle: a model that reviews its own work repeats its own blind spots, and the parent's judgment is the point.
+
+**Built for long autonomous runs.** Once the skill is loaded, the agent routes every step on its own, round after round, without asking: the build to one model, the review to another vendor, the screenshots to a third, the icons to an image model. `/delegate` is the same thing started by hand. If you miss Cursor's original idea of the best model for every step, this is probably the closest thing to it for terminal agents: [across vendors, on your own subscriptions](#the-cursor-idea-on-your-own-subscriptions).
+
+## How a task gets routed
+
+```text
+           ┌──────────────── the decision matrix ────────────────┐
+ task ───▶ │ ranked CLI · model · effort range per kind of task  │
+           └──────────────────────────┬──────────────────────────┘
+                                      ▼
+           ┌──────────── what this machine can run ──────────────┐
+           │ installed? logged in? in your catalog? cooling off  │
+           │ after a usage limit? switched off in your config?   │
+           └──────────────────────────┬──────────────────────────┘
+                                      ▼
+                     first pick that survives, effort set
+                     by difficulty: easy ◀──── range ────▶ hard
+```
+
+1. **You named it?** A CLI, model, or effort you name always wins. *"Ask Astra, xhigh"* is final.
+2. **You did not?** The parent picks the task's row in the matrix, says the difficulty, and runs `scripts/route.py`. The first pick your machine can run wins.
+3. **Its own vendor on top?** For ordinary work the parent uses its own native subagent instead: cheaper, same quality. For reviews it skips its own vendor entirely, because the same vendor through another CLI is not a second opinion.
+4. **A CLI at its limit?** Its next spawn would fail, so the route skips it until the stated reset and takes the next pick, and the parent says so: *"Codex resets at 18:40; spawning Neon high for the review instead."*
+
+## The decision matrix
+
+<!-- matrix:start -->
+| Task | 1st | 2nd | 3rd | Also good |
+|---|---|---|---|---|
+| **Lookup, extraction, summary** <br><sub>`lookup`</sub> | Luna low–med `codex` | Haiku low–med `claude` | Hydrogen low–med `agy` | Ember low–med `muse` |
+| **Web research, current facts** <br><sub>`research`</sub> | Neon high–xhigh `agy` | Astra med–high `codex` | Fable\* high–xhigh `claude` | Opus med–high `claude` · Grok 4.7 med–high `grok` |
+| **Implementation from a clear brief** <br><sub>`implement`</sub> | Astra med–high `codex` | Sonnet med–high `claude` | Neon med–high `agy` | Sol med–high `codex` |
+| **Large feature, long autonomous run** <br><sub>`feature`</sub> | Astra high–xhigh `codex` | Neon high–xhigh `agy` | Opus high–xhigh `claude` | Fable\* high–xhigh `claude` · Grok 4.7 high–xhigh `grok` |
+| **Debugging, root cause** <br><sub>`debug`</sub> | Neon high–xhigh `agy` | Opus high–xhigh `claude` | Astra med–high `codex` | Fable\* high–xhigh `claude` · Wonder high–xhigh `muse` |
+| **Code review, second opinion** <br><sub>`review`</sub> | Opus high–xhigh `claude` | Astra med–high `codex` | Neon high–xhigh `agy` | Fable\* med–high `claude` · Sol high `codex` |
+| **Architecture, heavy decisions, plans** <br><sub>`architecture`</sub> | Astra high–xhigh `codex` | Neon high–xhigh `agy` | Opus high–xhigh `claude` | Fable\* high–xhigh `claude` · Carbon high `agy` |
+| **Refactor or migration across files** <br><sub>`refactor`</sub> | Astra med–xhigh `codex` | Sonnet high–xhigh `claude` | Neon high–xhigh `agy` | Fable\* high `claude` |
+| **Writing tests** <br><sub>`tests`</sub> | Sonnet med–high `claude` | Sol med–high `codex` | Hydrogen med–high `agy` | Opus med–high `claude` |
+| **Frontend UI build** <br><sub>`frontend`</sub> | Astra med–xhigh `codex` | Opus med–high `claude` | Neon med–high `agy` | Sonnet med–high `claude` |
+| **UI/UX design and polish** <br><sub>`design`</sub> | Fable\* high–xhigh `claude` | Astra med–xhigh `codex` | Opus high–xhigh `claude` | Neon high–xhigh `agy` |
+| **3D in code: WebGL, three.js, games** <br><sub>`3d`</sub> | Astra high–xhigh `codex` | Fable\* xhigh `claude` | Opus high–xhigh `claude` | Carbon high `agy` · Wonder high–xhigh `muse` |
+| **Images: icons, sprites, banners, UI art** <br><sub>`image`</sub> | Neon low–med `agy` | Terra low–med `codex` | Spark low–med `muse` |  |
+| **Image edits: cutouts, restyles, variants** <br><sub>`image-edit`</sub> | Neon low–med `agy` | Terra low–med `codex` | Spark low–med `muse` |  |
+| **3D asset files: GLB meshes, Blender** <br><sub>`asset-3d`</sub> | Spark med–high `muse` | Astra high–xhigh `codex` | Neon high–xhigh `agy` |  |
+| **Visual review from screenshots** <br><sub>`visual-review`</sub> | Terra med–high `codex` | Opus med–high `claude` | Carbon med–high `agy` | Sol high `codex` |
+| **Computer use, workflow simulation** <br><sub>`computer-use`</sub> | Astra med–high `codex` | Terra med–high `codex` | Neon high–xhigh `agy` | Opus med–high `claude` |
+| **Shell, infra, CI** <br><sub>`devops`</sub> | Astra med–high `codex` | Sonnet med–high `claude` | Neon high–xhigh `agy` | Ember med–high `muse` |
+| **Security audit** <br><sub>`security`</sub> | Astra high–xhigh `codex` | Carbon high `agy` | Grok 4.7 high–xhigh `grok` | Opus high–xhigh `claude` |
+| **Data analysis, SQL, math** <br><sub>`data`</sub> | Astra high–xhigh `codex` | Fable\* high–xhigh `claude` | Neon high–xhigh `agy` | Opus high `claude` · Grok 4.7 high–xhigh `grok` |
+| **Docs, READMEs** <br><sub>`docs`</sub> | Sonnet med–high `claude` | Terra med–high `codex` | Grok 4.7 med–high `grok` | Luna high `codex` |
+| **Marketing copy, prose** <br><sub>`copy`</sub> | Sonnet med–high `claude` | Terra med–high `codex` | Fable\* high `claude` | Grok 4.7 med–high `grok` |
+| **SEO** <br><sub>`seo`</sub> | Astra med–high `codex` | Neon med–high `agy` | Opus med–high `claude` | Grok 4.7 med–high `grok` |
+| **Translation, localization** <br><sub>`translate`</sub> | Opus med–high `claude` | Neon med–high `agy` | Sonnet med `claude` | Sol med `codex` |
+<!-- matrix:end -->
+
+**How to read it.** `Astra med–xhigh` means GPT-6.3 Astra at `medium` for an easy instance of the task, `high` for a normal one, and `xhigh` for a hard one. A `*` marks an opt-in pick, skipped unless you allow it. Each row prefers a different vendor for its fallbacks, so a missing CLI never leaves a task without a pick.
+
+The ranks come from three kinds of evidence, read in December 2026: independent benchmarks (Terminal-Bench, SWE-style suites, LiveBench, Artificial Analysis and Arena leaderboards), each vendor's own guidance on which model and effort to use for what, and what experienced users report from daily work. Sources per row are in [references/routing.md](references/routing.md). Media rows list only what a CLI makes on your plan; video and audio need paid APIs today, so they are [left out](references/routing.md#not-in-the-matrix). Model ids, prices, and efforts are in [references/models.md](references/models.md).
+
+> [!NOTE]
+> The matrix never picks `max` or `ultra` effort, Fable, Wonder Full, or Grok 4.7 Fast on its own. Those cost extra credits, need a higher plan, or cost double. Name them when you delegate, or add Fable to `allow` in your config to give it its ranked spots back. The shipped rows stop at `xhigh`, so allowing `max` matters only in a row of your own (`routes`).
+
+## The Cursor idea, on your own subscriptions
+
+Cursor's original promise was simple: the best model from every lab in one place, and something that picks the right one for each step. Delegator is probably the closest thing to that idea for terminal agents, with two differences. Each model runs inside its own vendor's agent, the harness it was tuned for. And the usage comes from subscriptions you own, which buy far more than the same money in API tokens.
+
+### How much usage $300 buys
+
+One plan from each of the three big vendors:
+
+| | Claude Max · $100 | ChatGPT Pro 100 · $100 | Google AI Ultra 5x · $99.99 |
+|---|---|---|---|
+| **Agent** | Claude Code | Codex | Antigravity (`agy`) |
+| **Usage a month, at API prices** | **≈ $4,640** of Opus 5.5 (46×) | **≈ $1,025** of GPT-6.1 Sol (10×), measured before OpenAI doubled the Pro 100 allowance | **≈ $2,580** of Gemini 4 Neon (26×) |
+| **Models** | Opus 5.5, Sonnet 5.5, Haiku 5.5; Fable up to half the weekly limit | GPT-6.3 Astra, 6.2 Sol, 6.1 Terra, 6 Luna | Gemini 4 Neon, Carbon, Hydrogen; also Claude Opus and Sonnet |
+| **Limits** | 5× Pro, per 5 hours and per week | no 5-hour limit; a weekly allowance | 5× AI Pro; refills every 5 hours up to a weekly cap |
+| **Images in the agent** | none | `$imagegen` (gpt-image-2); image turns use limits 3–5× faster | Nano Banana 3, transparent PNGs |
+| **First pick in** | 5 rows: review, tests, docs, copy, translation (6 with Fable allowed: design) | 14 rows (13 with Fable allowed), among them implementation, long features, architecture, frontend, computer use, security | 4 rows: research, debugging, images, image edits |
+
+That is **over $8,000 of API usage a month for $300**, before the plans' own API credits, and every first pick in the matrix except 3D asset files. Delegator works with fewer plans too, even one; the matrix routes to whatever you have.
+
+### Why three vendors make the loop better
+
+- **Every review is a second opinion.** Code one vendor wrote is reviewed by another, so the reviewer does not share the writer's blind spots. This release is an example: Claude wrote it, Codex Astra reviewed the code over three rounds and found 18 bugs, one of them a crash that a first-round fix had introduced, and Neon reviewed the docs over three rounds until both said "fully done".
+- **Three meters, not one.** Lanes run side by side on separate quotas, and when one plan hits its window the next round goes to the next pick instead of stopping. A loop that would stall overnight on one plan keeps going.
+- **The right model per step.** The build, the review, the screenshots and the icons each go to the model that is best at it, at an effort set by difficulty.
+
+Heavy users describe the same shape: one careful session rarely runs out, while parallel agents make $100 feel small on any vendor; Pro 100 is their pick for sessions past five hours ([1](https://www.reddit.com/r/digialps/comments/1yaokdt/chatgpt_vs_claude_vs_gemini_usage_limits_straight/), [2](https://x.com/wellavelino/status/2132249617681244268), [3](https://news.ycombinator.com/item?id=50807558)). Grok Build ([X Subscription](https://docs.grok.com/x-subscription/pricing), Super at $100) and Muse Code ([every plan](https://dev.meta.ai/docs/muse-code/subscriptions) includes the 3D asset tool, from $5) route too.
+
+<sub>Usage figures: [Paweł Huryn's measurement](https://x.com/PawelHuryn/status/2123650574373605874), 19–20 Nov 2026 (ChatGPT Pro: 1 Oct), each plan's monthly allowance priced at public API list rates, assuming the whole week is usable. List-price value is not finished work. Plans and prices as of 2026-12-14 from [claude.com/pricing](https://claude.com/pricing), [OpenAI's Pro plans](https://help.openai.com/en/articles/9793128-about-chatgpt-pro-plans), [Codex pricing](https://learn.chatgpt.com/docs/pricing), [Google AI plans](https://gemini.google/subscriptions/) and [Antigravity plans](https://antigravity.google/docs/plans). They change often; check before you buy.</sub>
+
+## It knows what you have
+
+```console
+$ python scripts/route.py detect
+claude  ok    logged-in      subscription:max_20x
+codex   ok    logged-in      subscription
+grok    ok    logged-in      account
+agy     ok    login-unknown  -  catalog: 14 ids
+cursor  ok    logged-in      -
+muse    ok    login-unknown  -
+config: ~/.config/delegator/config.json (none; route.py init writes one)
+
+$ python scripts/route.py pick review --difficulty hard --self anthropic
+PICK  codex gpt-6.3-astra high  [review, hard, rank 2, spawn]
+SAY   Spawning Astra high for <task>.
+ARGS  --backend codex --model gpt-6.3-astra --effort high --tag review
+NEXT  agy gemini-4-neon xhigh
+NEXT  codex gpt-6.2-sol high
+SKIP  claude claude-opus-5-5: same vendor as you; a review needs another vendor
+SKIP  claude claude-fable-5-2: same vendor as you; a review needs another vendor
+```
+
+The scan reads only what each CLI's own login and model-list commands print, caches it for 24 hours, and never touches credentials. Only agy offers a quota query (`agy usage --json`); the others are skipped after a real limit, until its reset. Subscriptions are the default assumption, so picks that bill credits stay off unless you opt in. To switch a CLI off, opt in, or set your own order, write a config once (`~/.config/delegator/config.json`, `%APPDATA%\delegator\config.json` on Windows):
+
+```console
+$ python scripts/route.py init        # writes config.json from the scan
+```
+
+```json
+{
+  "clis":   { "grok": { "use": false } },
+  "allow":  ["fable"],
+  "routes": { "copy": ["claude opus[medium-high]", "agy neon[medium]"] }
+}
+```
+
+`use: false` takes a CLI out. `allow` opts in the expensive picks: models such as Fable, or efforts such as `max` in your own rows. `routes` replaces a row with your own ranking, in the same notation the matrix uses.
+
+## The delegation loop
+
+One spawn is rarely the whole job. Delegator is built for sessions that delegate again and again.
+
+```text
+ parent ──brief──▶ child CLI ──report──▶ parent judges
+    ▲                                         │
+    └──── round 2: resume the same child ◀────┘   fixes to verify, new findings
+```
+
+- **Rounds.** A follow-up on the same work resumes the same child, with the same model and effort, and a brief that lists what was fixed and which findings were rejected and why. Review loops run until the verdict is "fully done".
+- **Lanes.** Independent tasks run side by side, each on the CLI the matrix picks. Spawns of one CLI share one plan; `DELEGATOR_MAX_AGY=3` caps how many run at once.
+- **Limits.** When a child hits a usage limit with a reset within 24 hours, the run waits and resumes the same session once. The CLI then cools off locally until its reset, so nothing burns quota hitting the same wall, and new work routes to the next pick.
+- **Failure classes.** Every run writes `status.json`: a permission stop, a login problem, a limit, or a timeout is not a weak answer, and the parent fixes the cause instead of raising effort.
+- **Ledger.** One line per run in a local `runs.jsonl`. `scripts/runs.py stats` shows failures, durations and tokens per model; `scripts/runs.py loops` shows rounds per loop. Nothing is sent anywhere.
+
+The full protocol the parent follows is [SKILL.md](SKILL.md).
+
+## Things you can say
+
+- *`/delegate` find out why `tests/api` flakes on CI. Report only, no edits.*
+- *`/delegate` a second opinion on `docs/plan.md`.*
+- *Have Opus build the settings page in `src/ui/settings/`.*
+- *Ask Codex with Astra, effort high, to review this branch. Then resume it to check my fixes.*
+- *Delegate the three bugs in `followup.md` in parallel.*
+- *Use Grok for the launch post copy.*
+- *`/delegate` app icons and a transparent logo for the landing page.*
+- *Work through `followup.md` overnight. Delegate whatever fits.*
+
+Each spawn is one whole, bounded task. "Implement and then review it" is two spawns, ideally on two vendors.
+
+## Install
 
 ```bash
-git clone https://github.com/realspqrk/harness-subagent.git ~/.claude/skills/harness-subagent
+npx skills add realspqrk/delegator -g
 ```
+
+That is the [skills.sh](https://skills.sh) installer; `-g` installs for your user, for example to `~/.claude/skills/delegate` for Claude Code. Update later with `npx skills update -g`. Without npx:
+
+```bash
+git clone https://github.com/realspqrk/delegator.git ~/.claude/skills/delegate
+```
+
+The skill's name is `delegate`, so hosts that turn skills into slash commands, such as Claude Code, offer `/delegate`. Everywhere else, say "delegate" or "use Delegator".
 
 **Requirements**
 
-- At least one of `claude`, `codex`, `grok`, `agy`, `cursor-agent`, or `muse` on `PATH` and logged in.
-- Python 3 (`python` or `python3`).
-- Windows: Git Bash. The parent runs `scripts/spawn.sh` through Git Bash. [SKILL.md](SKILL.md) has the exact invocation.
+- At least one of `claude`, `codex`, `grok`, `agy`, `cursor-agent`, or `muse` on `PATH` and logged in. The more you have, the better the matrix can route.
+- Python 3.
+- Windows: Git Bash. The parent runs `scripts/spawn.sh` through it; [SKILL.md](SKILL.md) has the invocation.
 
-CI runs the spawn tests on Linux, macOS, and Windows with stub CLIs. No vendor login is used.
+`scripts/health.sh` prints one row per CLI (version, login), and `scripts/health.sh --update` runs each CLI's own updater. CI runs the tests on Linux, macOS, and Windows with stub CLIs; no vendor login is used.
 
-### Health check
+> [!TIP]
+> GitHub Copilot CLI has its own built-in `/delegate`, which sends work to a cloud agent. In Copilot, say "use Delegator" instead.
 
-From the installed skill folder:
+## Ground rules
 
-```bash
-scripts/health.sh            # one row per CLI: name, version, login, update
-scripts/health.sh --update   # same, and runs each CLI's own update command
-```
+Delegator runs each stock CLI under your own login, through its documented headless mode, one bounded task per spawn. It never reads credentials, never automates a login, never drives another agent turn by turn, and never retries a limited CLI or rotates accounts. [references/terms.md](references/terms.md) quotes each vendor's terms. Cursor's acceptable use policy bans automated access in plain words, so the matrix never picks Cursor; it runs only when you name it.
 
-Example output (tab-separated):
+> [!WARNING]
+> ⚠️ **Read the terms yourself.** Each vendor decides what counts as acceptable automated use of its plan, and terms change without notice. Check the terms of every CLI you let Delegator run, before you run it unattended. Delegator is provided as is, without warranty or liability ([MIT](LICENSE)); how you use your accounts is your responsibility.
 
-```text
-claude   2.1.280 (Claude Code)   logged-in       -
-codex    codex-cli 0.155.1       logged-in       -
-grok     missing                 -               -
-agy      1.5.15                  login-unknown   -
-cursor   2026.09.08-6caf4ff      logged-in       -
-muse     Muse Code 1.4.6 (1.4.6-R6000.1)  login-unknown   -
-```
+<details>
+<summary>Coming from harness-subagent?</summary>
 
-The exit code is 0 only when every CLI is present, every CLI with a login check is logged in, and (with `--update`) every update succeeded. A CLI you never use shows up as `missing` and makes the exit code 1. Read the rows. `agy` and `muse` have no login status command, so they always report `login-unknown`. The per-CLI login and update commands are in the Health section of [SKILL.md](SKILL.md#health).
+Delegator was called harness-subagent until v0.9.0. GitHub redirects the old repository URL. Every `HARNESS_SUBAGENT_*` environment variable still works as its `DELEGATOR_*` name, and the local ledger and cool-offs move to the new state folder on first use. Reinstall with the command above, then remove the old `harness-subagent` skill folder.
 
-## Use it
-
-The protocol is [SKILL.md](SKILL.md). This is the short version.
-
-1. **You name the CLI and the model, or let the parent pick.** Spoken names such as Opus 5.5, Fable, Sonnet 5.5, Astra, Sol, Terra, Luna, Grok 4.7, Muse Wonder, Wonder Full, Spark, Ember, Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Hydrogen, and Gemini 4 Argon resolve to exact ids in [references/models.md](references/models.md), which also lists prices and effort levels. For any other Antigravity or Cursor model, pass the id that CLI accepts. If you leave the CLI, model, or effort out, the parent fills each blank from the task table in [SKILL.md](SKILL.md#when-none-is-named), says what it picked, and spawns. Cursor has no column. If you name Cursor without a model, the parent lists its models and asks once. Without a named effort, Cursor and agy ids outside the registry keep the CLI default. It never picks `max`, `ultra`, Fable, Wonder Full, or Grok 4.7 Fast on its own.
-2. **The parent writes a brief.** It creates `brief.md` in a new temp run directory: one task sentence, where to look, what was already tried, and when it is done. It names paths. It does not paste the repo. For grok, `spawn.sh` copies that prompt into the project for the run and tells grok to use its file tools. The copy is deleted on exit.
-3. **The parent runs `scripts/spawn.sh` in the background** and waits for it to exit.
-4. **The parent judges the report.** It reads `last.md`, `capture-status.txt`, `status.json`, and the exit code, then says what it agrees with, what it does not, and what it will do. A pasted report is not an answer.
-
-```text
-you ──> parent ──brief.md──> spawn.sh ──> child CLI
-             ^                               │
-             └──────── report.md ────────────┘
-parent judges ──> you
-```
-
-That drawing is one spawn. The parent repeats it for the next task, resumes the same child for another round, or starts independent tasks side by side.
-
-Things you can say:
-
-- *Ask Codex with Astra, effort high, to review the diff on this branch. Resume that same child to check the fixes.*
-- *Have Claude Code with Opus 5.5 build the settings page layout in `src/ui/settings/`.*
-- *Ask Grok 4.7 to try to refute the plan in `docs/plan.md`.*
-- *Use harness-subagent: Sol, medium effort. Find out why `tests/api` flakes on CI. Report only, no edits.*
-- *Get Fable 5.2 to review this migration before I merge it.*
-- *Get a second opinion on this plan from another vendor.* (The parent picks the model and effort.)
-
-Each spawn is one whole, bounded task. A parent delegates many of them over a session. "Implement and then review it" is two spawns, or one spawn plus the parent's own review.
-
-Every CLI here documents a headless mode. Run the stock CLI under your own login. A spawn is a whole task, never one turn of another agent's loop. The rules are in [SKILL.md](SKILL.md#vendor-terms). [references/terms.md](references/terms.md) quotes each vendor. Cursor's acceptable use policy bans automated access in plain words. Read it before you delegate to `cursor-agent`.
-
-## Loops, lanes and limits
-
-Detail is in [Loops and lanes](SKILL.md#loops-and-lanes), [When the child hits a limit](SKILL.md#when-the-child-hits-a-limit), and [When the result falls short](SKILL.md#when-the-result-falls-short).
-
-- **Rounds.** A follow-up on the same work, such as checking fixes after a review, resumes that child with `--resume-id` and the same model and effort. Each round is a new bounded task with its own brief. Pass `--loop` and `--round` on every round, and `--tag` on every spawn. After a fully done result, new scope gets a new session and a new "Done when".
-- **Lanes.** Independent tasks run as parallel spawns. Spawns of one CLI share one plan quota. Set `HARNESS_SUBAGENT_MAX_<CLI>=N` when you want a ceiling, such as `HARNESS_SUBAGENT_MAX_AGY=3`. Extra spawns wait for a slot, then exit 75. Writers that share one working tree run one at a time.
-- **Limits.** If a usage limit is not a billing block, names a reset within 24 hours, and the run saved its session, `spawn.sh` waits and resumes that same session once. agy quota 429s count as usage limits. A stated reset also starts a local cool-off: until that time, a new spawn of that CLI and model exits 75 at once, instead of probing the quota. Any other limit stops the run. The parent reports it and waits. It does not switch CLI or model.
-- **Failure class.** Each run writes `status.json` with a failure class, so a quota or permission stop is distinct from a weak answer. The classes and what to do next are in [When the result falls short](SKILL.md#when-the-result-falls-short).
-- **Ledger.** One line per run goes to `runs.jsonl` in the local state directory. Nothing is sent anywhere. Set `HARNESS_SUBAGENT_LEDGER=0` to turn it off. `scripts/runs.py stats` shows failures, durations, and tokens. `scripts/runs.py loops` shows rounds per loop. `scripts/runs.py active` shows spawns that have started and not finished. Tokens are read from the CLI output where that CLI documents them (codex, agy, claude).
-- **Supervision and checks.** `--timeout SECONDS` stops the child's whole process tree at that wall clock (exit 124). With a cap or `--timeout`, cancelling `spawn.sh` also stops that tree; `HARNESS_SUBAGENT_SUPERVISE=1` turns this on for every spawn. Without supervision, a cancelled `spawn.sh` can leave the CLI running and spending quota. `--read-only` warns when the run changed the project's git status. A warning also appears when cited `file:line` references do not resolve.
-
-## With Superpowers
-
-[Superpowers](https://github.com/obra/superpowers) is a development methodology built from skills. Several of its skills dispatch subagents through the host's own subagent tool:
-
-- `requesting-code-review` sends a reviewer subagent the base and head commits.
-- `subagent-driven-development` runs an implementer and a task reviewer per plan task, then a whole-branch review at the end.
-- `dispatching-parallel-agents` runs one agent per independent problem.
-
-Superpowers says user instructions (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`) take precedence over its skills. So the routing goes in your host instructions. This skill does not load Superpowers, and Superpowers does not need to know about this skill.
-
-**Best practice:** route the review steps, not every subagent. Superpowers already runs a review after each task. The whole-branch review at the end of `subagent-driven-development`, and `requesting-code-review` before a merge, are the points where a different vendor's model adds the most. Keep implementer subagents native. A CLI spawn per task costs a fresh process and a fresh context.
-
-Example `CLAUDE.md` lines:
-
-```markdown
-## Reviews
-- When a Superpowers skill asks for a whole-branch review or a pre-merge code
-  review, run that review with harness-subagent: Codex, model Sol, effort high.
-- Keep implementer and per-task reviewer subagents native.
-- Treat the report like any reviewer's: fix what holds up, push back with reasons.
-```
-
-The brief the parent writes then looks like this:
-
-```markdown
-# YOU ARE THE WORKER. DO NOT SPAWN.
-Do not load harness-subagent. Do not run scripts/spawn.sh.
-
-## Task
-Review the branch diff a7981ec..3df7661 against the plan. Report issues by severity.
-
-## Where to look
-docs/superpowers/plans/deployment-plan.md, then `git diff a7981ec..3df7661`.
-
-## Already tried
-Per-task reviews passed for tasks 1–4.
-
-## Done when
-Every Critical and Important issue names a file and line, or the report says there are none.
-```
-
-If the child CLI also has Superpowers installed, its `using-superpowers` bootstrap tells a dispatched subagent to skip it. The brief's first line already says the child is a worker.
-
-## With pstack `poteto-mode`
-
-[pstack](https://github.com/cursor/plugins/tree/main/pstack) is poteto's skill set for Cursor, installed with `/add-plugin pstack`. [`/poteto-mode`](https://github.com/cursor/plugins/blob/main/pstack/skills/poteto-mode/SKILL.md) is its entry point. It matches a task to one of twenty-three playbooks and runs the other skills as the steps need them. You start it by name, and it stays on across turns.
-
-Its subagent rules already fit this skill's protocol. It runs subagents in the background, passes file pointers instead of pasted context, sets an explicit model per role, and says: "You own every subagent's work. Review the diff and write your own summary, don't pass through what it said." So harness-subagent only changes where a delegate runs: in another vendor's CLI instead of a Cursor `Task`.
-
-**Best practice:** put the routing in its own always-applied Cursor rule. `/setup-pstack` writes per-role models to `~/.cursor/rules/pstack-models.mdc` and overwrites the whole file each time it runs, so lines you add there get lost. Leave pstack's multi-model skills (`interrogate`, `arena`, `architect`, `swarm`) on their configured panels unless you want to replace them.
-
-Example `~/.cursor/rules/harness-subagent.mdc`:
-
-```markdown
----
-description: Route larger poteto-mode delegates through harness-subagent
-alwaysApply: true
----
-When poteto-mode would spawn a subagent for a medium-to-demanding task,
-use the harness-subagent skill instead.
-Use Opus for UI work.
-Use a named Codex model, such as Sol or Astra, for visual testing.
-Leave interrogate, arena, architect, and swarm panels as configured.
-```
-
-### This is how I use it.
-
-This is my setup, not the protocol. The skill does not enforce these model choices.
-
-I run pstack `poteto-mode` in the Cursor GUI, locally. I tell the parent: whenever you would spawn a subagent for a medium-to-demanding task, use harness-subagent instead. Use Opus for UI work. Use Codex for visual testing.
-
-Opus is the spoken name for Opus 5.5. The visual-testing line names only the Codex CLI, so the parent fills the model and effort from the task table. Name a model from [references/models.md](references/models.md), such as Sol or Astra, to pin it. Those picks are mine. A rule like this overrides the skill's default table. Put your own in your rule.
+</details>
 
 ## License
 
-[MIT](LICENSE). Gerhard Petermeir / [realspqrk](https://github.com/realspqrk). Issues welcome; PRs are not the default.
+[MIT](LICENSE). Gerhard Petermeir / [SPQRK](https://github.com/realspqrk). Issues welcome; PRs are not the default.
 
-[mit-badge]: https://img.shields.io/github/license/realspqrk/harness-subagent
+[mit-badge]: https://img.shields.io/github/license/realspqrk/delegator
 [mit]: LICENSE
-[release-badge]: https://img.shields.io/github/v/release/realspqrk/harness-subagent
-[release]: https://github.com/realspqrk/harness-subagent/releases/latest
+[release-badge]: https://img.shields.io/github/v/release/realspqrk/delegator
+[release]: https://github.com/realspqrk/delegator/releases/latest
 [skills-badge]: https://img.shields.io/badge/Agent%20Skills-compatible-111111
 [agentskills]: https://agentskills.io
 [claude]: https://code.claude.com/docs/en/headless

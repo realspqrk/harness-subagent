@@ -4,6 +4,7 @@
   "harnesses": {
     "claude": {
       "bin": "claude",
+      "vendor": "anthropic",
       "version": ["--version"],
       "auth": ["auth", "status"],
       "update": ["update"],
@@ -20,14 +21,16 @@
           "say": ["fable 5.2", "claude fable 5.2", "fable"],
           "input_usd_per_mtok": 8,
           "output_usd_per_mtok": 40,
-          "efforts": ["low", "medium", "high", "xhigh", "max"]
+          "efforts": ["low", "medium", "high", "xhigh", "max"],
+          "opt_in": "credits: under claude -p Fable can bill usage credits without asking"
         },
         {
           "id": "claude-fable-5-1",
           "say": ["fable 5.1", "claude fable 5.1"],
           "input_usd_per_mtok": 10,
           "output_usd_per_mtok": 50,
-          "efforts": ["low", "medium", "high", "xhigh", "max"]
+          "efforts": ["low", "medium", "high", "xhigh", "max"],
+          "opt_in": "credits: under claude -p Fable can bill usage credits without asking"
         },
         {
           "id": "claude-opus-5",
@@ -41,7 +44,8 @@
           "say": ["fable 5", "claude fable 5"],
           "input_usd_per_mtok": 10,
           "output_usd_per_mtok": 50,
-          "efforts": ["low", "medium", "high", "xhigh", "max"]
+          "efforts": ["low", "medium", "high", "xhigh", "max"],
+          "opt_in": "credits: under claude -p Fable can bill usage credits without asking"
         },
         {
           "id": "claude-sonnet-5-5",
@@ -68,6 +72,7 @@
     },
     "codex": {
       "bin": "codex",
+      "vendor": "openai",
       "version": ["--version"],
       "auth": ["login", "status"],
       "update": ["update"],
@@ -153,6 +158,7 @@
     },
     "grok": {
       "bin": "grok",
+      "vendor": "xai",
       "version": ["--version"],
       "auth": ["models"],
       "auth_expect": "logged in",
@@ -170,7 +176,8 @@
           "say": ["grok 4.7 fast", "grok-4.7-build-fast"],
           "input_usd_per_mtok": 4,
           "output_usd_per_mtok": 12,
-          "efforts": ["low", "medium", "high", "xhigh"]
+          "efforts": ["low", "medium", "high", "xhigh"],
+          "opt_in": "price: twice the Grok 4.7 token price"
         },
         {
           "id": "grok-4.6",
@@ -190,6 +197,7 @@
     },
     "agy": {
       "bin": "agy",
+      "vendor": "google",
       "version": ["--version"],
       "auth": [],
       "update": ["update"],
@@ -220,6 +228,7 @@
     },
     "cursor": {
       "bin": "cursor-agent",
+      "vendor": null,
       "version": ["--version"],
       "auth": ["status"],
       "update": ["update"],
@@ -229,6 +238,7 @@
     },
     "muse": {
       "bin": "muse",
+      "vendor": "meta",
       "version": ["--version"],
       "auth": [],
       "update": [],
@@ -238,7 +248,8 @@
           "say": ["muse wonder full", "wonder full"],
           "input_usd_per_mtok": null,
           "output_usd_per_mtok": null,
-          "efforts": ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
+          "efforts": ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"],
+          "opt_in": "plan: Muse Power or Maximum Usage plan only"
         },
         {
           "id": "muse-wonder-1.0",
