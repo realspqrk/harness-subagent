@@ -14,7 +14,7 @@ What each vendor's own pages say about running its CLI from a script or another 
 
 ## What this skill does and does not do
 
-It runs the stock, unmodified CLI under your own login, one bounded task per spawn, through the CLI's documented headless flags. It reads only what the CLI prints or writes: its stdout, stderr, documented JSON events and the report file. It never reads, copies or moves credentials or OAuth tokens. It never automates a login. It never drives a CLI turn by turn as a model backend for another agent loop. When a vendor states a reset time, it waits for that time or stops. It never retries hard, rotates accounts, or switches vendor or model to get around a limit. The cool-off file, the run ledger and the optional concurrency cap stay on your machine and only reduce load.
+It runs the stock, unmodified CLI under your own login, one bounded task per spawn, through the CLI's documented headless flags. It reads only what the CLI prints or writes: its stdout, stderr, documented JSON events and the report file. It never reads, copies or moves credentials or OAuth tokens. It never automates a login. It never drives a CLI turn by turn as a model backend for another agent loop. When a vendor states a reset time, it leaves that CLI alone until then. It never retries hard, rotates accounts, or tries another model on the same limited plan. Routing new work to another vendor's CLI that you have your own login for is ordinary use, not a way around a limit. The cool-off file, the run ledger and the optional concurrency cap stay on your machine and only reduce load.
 
 Every vendor below forbids sharing an account or its credentials. Each user needs their own login.
 

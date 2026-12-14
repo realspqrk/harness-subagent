@@ -41,11 +41,12 @@ EOF
 die() { echo "spawn.sh: $*" >&2; exit 2; }
 
 # Renamed from harness-subagent (v0.9.0): an old HARNESS_SUBAGENT_X still works as DELEGATOR_X.
-while IFS='=' read -r old_name _; do
+# compgen -e lists exported names only, so a multi-line value elsewhere cannot fake one.
+for old_name in $(compgen -e | grep -E '^HARNESS_SUBAGENT_[A-Z0-9_]+$' || true); do
   new_name="DELEGATOR_${old_name#HARNESS_SUBAGENT_}"
   eval "is_set=\${$new_name+x}"   # names match [A-Z0-9_] only; bash 3.2 has no ${!x+x}
   if [[ -z "$is_set" ]]; then export "$new_name=${!old_name}"; fi
-done < <(env | grep -E '^HARNESS_SUBAGENT_[A-Z0-9_]+=' || true)
+done
 
 need_val() {
   if [[ -z "${2-}" || "${2-}" == --* ]]; then
@@ -394,7 +395,7 @@ detect_usage_limit() {
   printf '%s\n' \
     'VERDICT — BLOCKED: usage/rate limit' \
     '' \
-    'UNVERIFIED — Child returned limit evidence, not a completed report. Keep this CLI and model. While spawn.sh is still running, it may be waiting to resume this session once (known reset within 24 hours, no credit, spend, or billing block, saved session). Once spawn.sh has exited, stop and ask the user. Do not switch CLI or model. Do not invent a reset time.' \
+    'UNVERIFIED — Child returned limit evidence, not a completed report. Keep this CLI and model. While spawn.sh is still running, it may be waiting to resume this session once (known reset within 24 hours, no credit, spend, or billing block, saved session). Once spawn.sh has exited: Never try other models on this CLI. If the user named this CLI or model, stop and ask the user; otherwise run route.py pick again, which skips this CLI, and spawn its pick fresh. Do not invent a reset time.' \
     "$evidence" >"$f"
   printf 'usage-limit\n' >"$STATUS"
 }

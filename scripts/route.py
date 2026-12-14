@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pick a CLI, model and effort for a task, from what this machine can actually run.
 
-  route.py pick TASK [--difficulty easy|normal|hard] [--self VENDOR] [--cli CLI] [--skip CLI] [--json]
+  route.py pick TASK [--difficulty easy|normal|hard] [--self VENDOR] [--cli CLI | --model NAME] [--skip CLI|VENDOR] [--json]
   route.py tasks                 task ids with their ranked picks
   route.py detect [--json]       scan CLIs, logins and plans (cached 24 h; --refresh forces)
   route.py init                  write a starter config.json from the scan
@@ -18,6 +18,7 @@ import os
 import re
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -29,6 +30,7 @@ ROUTING = ROOT / "routing.json"
 DETECT_TTL = 24 * 3600
 DIFFICULTY = ("easy", "normal", "hard")
 CAPPED = ("max", "ultra")  # never chosen unless config.json allows them
+EFFORT_ORDER = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
 VENDORS = {"anthropic": "claude", "openai": "codex", "xai": "grok", "google": "agy", "meta": "muse"}
 NOTATION = re.compile(r"^\s*(?P<cli>[a-z]+)\s+(?P<model>[^\[\]]+?)\s*"
                       r"(?:\[(?P<lo>[a-z]+)(?:\s*[-–]\s*(?P<hi>[a-z]+))?\])?\s*$")
@@ -53,6 +55,9 @@ def parse_pick(text):
         fail("pick %r: %s is not a %s model in registry.json" % (text, m.group("model"), cli))
     lo = m.group("lo")
     hi = m.group("hi") or lo
+    suffixes = reg.HARNESSES[cli].get("efforts") or []
+    if lo and reg.model_record(cli, model_id) is None and any(model_id.endswith("-" + e) for e in suffixes):
+        fail("pick %r: the id already names an effort; drop the [..] or use the base id" % text)
     efforts = reg.allowed_efforts(cli, model_id)
     for effort in (lo, hi):
         if effort and efforts is not None and effort not in efforts:
@@ -127,11 +132,17 @@ def plan_of(cli, text):
     return None
 
 
+LOGGED_OUT = re.compile(r"not (logged|signed) in|unauthenticated|please (log|sign) ?in|login required", re.I)
+
+
 def agy_catalog():
+    """agy model ids; "not-logged-in" when agy says so (it has no separate auth command); None when unknown."""
     binary = reg.shutil.which("agy")
     if not binary:
         return None
-    code, out, _ = reg.run_checked([binary, "models"], 60)
+    code, out, err = reg.run_checked([binary, "models"], 60)
+    if code != 0 and LOGGED_OUT.search(out + "\n" + err):
+        return "not-logged-in"
     ids = sorted(set(re.findall(r"^\s*([a-z0-9][a-z0-9.-]+)\s", out, re.M)))
     return ids if code == 0 and ids else None
 
@@ -139,6 +150,11 @@ def agy_catalog():
 def detect(refresh=False, probe=None, catalog=None):
     """Scan every CLI. Cached in the state dir for 24 hours."""
     cache = runs.state_dir() / "detect.json"
+    if refresh:
+        try:
+            (runs.state_dir() / "agy-usage.json").unlink()  # a rescan rereads quota too
+        except OSError:
+            pass
     if not refresh and cache.is_file():
         try:
             data = json.loads(cache.read_text(encoding="utf-8"))
@@ -154,7 +170,11 @@ def detect(refresh=False, probe=None, catalog=None):
         row = {"state": info["state"], "version": info["version"], "login": info["login"],
                "plan": plan_of(name, info.get("login_text") or "") if info["state"] == "ok" else None}
         if name == "agy" and info["state"] == "ok":
-            row["catalog"] = catalog()
+            found = catalog()
+            if found == "not-logged-in":
+                row.update(state="not-logged-in", login="not-logged-in", catalog=None)
+            else:
+                row["catalog"] = found
         clis[name] = row
     data = {"epoch": time.time(), "scanned": runs.now_iso(), "clis": clis}
     runs.write_json(cache, data)
@@ -163,18 +183,23 @@ def detect(refresh=False, probe=None, catalog=None):
 
 # --- picking ---
 
-def choose_effort(cli, model, lo, hi, difficulty, allow):
+def choose_effort(cli, model, lo, hi, difficulty, allow, available=None):
+    """The effort for this difficulty inside [lo, hi]. max and ultra spend far more for little gain:
+    only when allowed. `available` limits the choice (agy catalogs list ids per effort).
+    Returns None for no effort flag, False when no effort in the range is usable."""
+    if not lo:
+        return None
+    usable = lambda e: (e not in CAPPED or e in allow) and (available is None or e in available)  # noqa: E731
     efforts = reg.allowed_efforts(cli, model)
-    if not lo or efforts is None or not efforts:
-        return lo
-    a, b = efforts.index(lo), efforts.index(hi)
-    if a > b:
-        a, b = b, a
-    i = {"easy": a, "normal": (a + b) // 2, "hard": b}[difficulty]
-    # max and ultra spend far more for little gain; only on request.
-    while i > 0 and efforts[i] in CAPPED and efforts[i] not in allow:
-        i -= 1
-    return efforts[i]
+    if not efforts:
+        # No ordered list (cursor puts efforts in the id): use the endpoints.
+        order = [hi, lo] if difficulty == "hard" else [lo, hi]
+        return next((e for e in order if usable(e)), False)
+    a, b = sorted((efforts.index(lo), efforts.index(hi)))
+    target = {"easy": a, "normal": (a + b) // 2, "hard": b}[difficulty]
+    # Nearest usable effort in the range, preferring the lower one on a tie.
+    ranked = sorted(range(a, b + 1), key=lambda i: (abs(i - target), i))
+    return next((efforts[i] for i in ranked if usable(efforts[i])), False)
 
 
 def vendor_name(text):
@@ -189,16 +214,25 @@ def vendor_name(text):
     return text
 
 
+MODEL_VENDORS = (("claude", "anthropic"), ("gpt", "openai"), ("gemini", "google"), ("grok", "xai"), ("muse", "meta"))
+
+
 def vendor_of(cli, model):
-    if cli == "agy" and not model.startswith("gemini"):
-        return "anthropic" if model.startswith("claude") else None
-    return reg.HARNESSES[cli].get("vendor")
+    """The maker of the model. CLIs that serve other vendors' models (agy, cursor) go by the id;
+    an id that names no known maker is None."""
+    spec = reg.HARNESSES[cli]
+    if spec.get("open_ids") or not spec.get("vendor"):
+        return next((v for prefix, v in MODEL_VENDORS if model.startswith(prefix)), None)
+    return spec["vendor"]
 
 
-def in_catalog(model, catalog):
-    if catalog is None:
-        return True
-    return any(item == model or item.startswith(model + "-") for item in catalog)
+def catalog_efforts(cli, model, catalog):
+    """None: any effort (no catalog, or the base id is listed). A set: the efforts the catalog lists
+    as `<model>-<effort>` ids; empty when the model is not there at all."""
+    if catalog is None or model in catalog:
+        return None
+    suffixes = reg.HARNESSES[cli].get("efforts") or []
+    return {e for e in suffixes if model + "-" + e in catalog}
 
 
 def skip_reason(pick, effort, scan, config, allow, usage=None):
@@ -213,8 +247,6 @@ def skip_reason(pick, effort, scan, config, allow, usage=None):
     if record.get("opt_in") and reg.norm(model) not in allow and not any(
             reg.norm(s) in allow for s in record.get("say", [])):
         return "%s is opt-in (%s); add it to \"allow\" in config.json" % (model, record["opt_in"])
-    if cli == "agy" and not in_catalog(model, row.get("catalog")):
-        return "%s not in this account's agy catalog" % model
     cool = cli_cooloff(cli)
     if cool:
         return "%s is cooling off until %s after a usage limit on %s" % (cli, cool.get("reset_at", "?"), cool.get("model", "?"))
@@ -272,12 +304,23 @@ def near_limit(cli, model, config, source):
         return None
     threshold = float(config.get("near_limit", 0.10))
     gemini = model.startswith("gemini")
-    mine = [b for b in buckets if b["group"].casefold().startswith("gemini") == gemini]
+    mine = [b for b in buckets if b["group"].casefold().startswith("gemini") == gemini and not reset_passed(b["reset"])]
     worst = min(mine, key=lambda b: b["remaining"], default=None)
     if worst and worst["remaining"] < threshold:
         return "%s %s quota at %d%% (%s window, resets %s)" % (
             cli, worst["group"], round(worst["remaining"] * 100), worst["window"], worst["reset"] or "?")
     return None
+
+
+def reset_passed(text):
+    """True when an ISO reset time lies in the past: that reading no longer holds."""
+    try:
+        when = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except (ValueError, AttributeError):
+        return False
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return when.timestamp() <= time.time()
 
 
 def cli_cooloff(cli):
@@ -295,6 +338,8 @@ def cli_cooloff(cli):
 
 def picks_for(task, config, cli_filter, defaults):
     override = (config.get("routes") or {}).get(task["id"])
+    if override is not None and not override:
+        fail("routes.%s in config.json is empty; list picks or remove the key" % task["id"])
     picks = [dict(parse_pick(p), why="config.json") for p in override] if override else task["parsed"]
     if cli_filter:
         picks = [p for p in picks if p["cli"] == cli_filter]
@@ -306,27 +351,74 @@ def picks_for(task, config, cli_filter, defaults):
     return picks
 
 
+def clamp(effort, efforts):
+    """The nearest effort the model takes, preferring the lower one."""
+    if not effort or not efforts or effort in efforts:
+        return effort
+    rank = lambda e: EFFORT_ORDER.index(e) if e in EFFORT_ORDER else 0  # noqa: E731
+    return min(efforts, key=lambda e: (abs(rank(e) - rank(effort)), rank(e)))
+
+
+def named_pick(task, name, cli_filter, difficulty, defaults, allow):
+    """The user named a model: it wins, unchecked against the scan. The row only supplies the effort:
+    that model's range in the row, else the row's range for the same CLI, else the CLI's everyday range."""
+    try:
+        cli, model = reg.resolve(name, cli_filter)
+    except SystemExit:
+        fail("--model %r is not a model in registry.json%s" % (name, " for " + cli_filter if cli_filter else ""))
+    source = (next((p for p in task["parsed"] if p["cli"] == cli and p["model"] == model), None)
+              or next((p for p in task["parsed"] if p["cli"] == cli), None) or defaults.get(cli) or {})
+    efforts = reg.allowed_efforts(cli, model)
+    lo, hi = clamp(source.get("lo"), efforts), clamp(source.get("hi"), efforts)
+    effort = choose_effort(cli, model, lo, hi, difficulty, allow) or None
+    return {"rank": 0, "cli": cli, "model": model, "effort": effort, "vendor": vendor_of(cli, model),
+            "pick": "%s %s" % (cli, model), "why": "named by the user", "native": False, "named": True}
+
+
 def pick(task_id, difficulty="normal", self_vendor=None, cli_filter=None, scan=None, config=None, routing=None,
-         skip=(), usage=None):
+         skip=(), usage=None, model=None):
     data, tasks = routing or load_routing()
     if task_id not in tasks:
         fail("unknown task %r. Tasks: %s" % (task_id, ", ".join(tasks)))
     task = tasks[task_id]
     config = load_config() if config is None else config
+    if model:
+        head = named_pick(task, model, cli_filter, difficulty, data.get("cli_defaults_parsed") or {}, allowed(config))
+        return {"task": task_id, "label": task["label"], "difficulty": difficulty, "pick": head, "next": [], "skipped": []}
     scan = scan or detect()
     allow = allowed(config)
     self_vendor = vendor_name(self_vendor)
     chosen, skipped = [], []
-    skip = {s for item in skip for s in ([VENDORS[item]] if item in VENDORS else [item])}
+    skip_clis, skip_vendors = set(), set()
+    for item in skip:
+        item = item.strip().casefold()
+        if item in VENDORS:
+            skip_vendors.add(item)
+        elif item in reg.HARNESSES:
+            skip_clis.add(item)
+        else:
+            fail("--skip %r: not a CLI (%s) or vendor (%s)" % (item, ", ".join(reg.HARNESSES), ", ".join(VENDORS)))
     for rank, p in enumerate(picks_for(task, config, cli_filter, data.get("cli_defaults_parsed") or {}), 1):
-        effort = choose_effort(p["cli"], p["model"], p["lo"], p["hi"], difficulty, allow)
+        row = scan["clis"].get(p["cli"]) or {}
+        available = catalog_efforts(p["cli"], p["model"], row.get("catalog")) if row.get("state") == "ok" else None
+        effort = choose_effort(p["cli"], p["model"], p["lo"], p["hi"], difficulty, allow, available)
         vendor = vendor_of(p["cli"], p["model"])
-        option = {"rank": rank, "cli": p["cli"], "model": p["model"], "effort": effort, "vendor": vendor,
+        option = {"rank": rank, "cli": p["cli"], "model": p["model"], "effort": effort or None, "vendor": vendor,
                   "pick": p["text"], "why": p["why"], "native": bool(self_vendor and vendor == self_vendor)}
         if task.get("review") and option["native"]:
-            skipped.append(dict(option, reason="same vendor as you; a review needs another vendor"))
-            continue
-        reason = "skipped for this session (--skip)" if p["cli"] in skip else skip_reason(p, effort, scan, config, allow, usage)
+            reason = "same vendor as you; a review needs another vendor"
+        elif task.get("review") and vendor is None and (self_vendor or skip_vendors):
+            reason = "model maker unknown; a review needs a vendor known to differ"
+        elif p["cli"] in skip_clis or vendor in skip_vendors:
+            reason = "skipped for this session (--skip)"
+        elif available is not None and not available:
+            reason = "%s not in this account's %s catalog" % (p["model"], p["cli"])
+        elif effort is False:
+            reason = "no allowed effort in %s%s" % (
+                p["pick"][p["pick"].index("["):] if "[" in p["pick"] else "the range",
+                " on this plan's catalog" if available else "; add max or ultra to \"allow\"")
+        else:
+            reason = skip_reason(p, option["effort"], scan, config, allow, usage)
         if reason:
             skipped.append(dict(option, reason=reason))
         else:
@@ -337,7 +429,7 @@ def pick(task_id, difficulty="normal", self_vendor=None, cli_filter=None, scan=N
 
 def say_name(cli, model):
     rec = reg.model_record(cli, model) or {}
-    names = sorted(rec.get("say", []), key=len)
+    names = sorted((s for s in rec.get("say", []) if s != cli), key=len)  # "wonder", not "muse"
     return names[0].title() if names else model
 
 
@@ -347,9 +439,10 @@ def print_pick(result):
         print("NONE  no available pick for %s (%s)" % (result["task"], result["difficulty"]))
     else:
         where = "native subagent (your own vendor)" if head["native"] else "spawn"
-        print("PICK  %s %s %s  [%s, %s, rank %d, %s]" % (head["cli"], head["model"], head["effort"] or "-",
-                                                       result["task"], result["difficulty"], head["rank"], where))
-        print("SAY   Spawning %s %s for <task>." % (say_name(head["cli"], head["model"]), head["effort"] or ""))
+        rank = "named by you" if head.get("named") else "rank %d" % head["rank"]
+        print("PICK  %s %s %s  [%s, %s, %s, %s]" % (head["cli"], head["model"], head["effort"] or "-",
+                                                  result["task"], result["difficulty"], rank, where))
+        print("SAY   Spawning %s for <task>." % " ".join(filter(None, (say_name(head["cli"], head["model"]), head["effort"]))))
         args = "--backend %s --model %s" % (head["cli"], head["model"])
         if head["effort"]:
             args += " --effort %s" % head["effort"]
@@ -367,6 +460,8 @@ EFFORT_SHORT = {"minimal": "min", "medium": "med"}
 
 def label(p):
     name = say_name(p["cli"], p["model"])
+    if (reg.model_record(p["cli"], p["model"]) or {}).get("opt_in"):
+        name += "\\*"  # opt-in: skipped unless allowed (README note)
     lo, hi = p["lo"], p["hi"]
     if not lo:
         return name
@@ -412,6 +507,7 @@ def main():
     p.add_argument("--difficulty", choices=DIFFICULTY, default="normal")
     p.add_argument("--self", dest="self_vendor", help="your own vendor or CLI (anthropic, openai, google, xai, meta)")
     p.add_argument("--cli", help="only picks on this CLI (the user named it)")
+    p.add_argument("--model", help="the user named this model: it wins; the row gives its effort")
     p.add_argument("--skip", action="append", default=[], metavar="CLI",
                    help="leave this CLI or vendor out: the author of work under review, or a CLI that hit a limit with no reset time (repeatable)")
     p.add_argument("--refresh", action="store_true", help="rescan CLIs first")
@@ -428,7 +524,8 @@ def main():
     if args.cmd == "pick":
         if args.cli and args.cli not in reg.HARNESSES:
             fail("unknown CLI %r" % args.cli)
-        result = pick(args.task, args.difficulty, args.self_vendor, args.cli, scan=detect(args.refresh), skip=args.skip)
+        scan = None if args.model else detect(args.refresh)
+        result = pick(args.task, args.difficulty, args.self_vendor, args.cli, scan=scan, skip=args.skip, model=args.model)
         if args.json:
             print(json.dumps(result, indent=2))
         else:
@@ -460,7 +557,8 @@ def main():
             print(table())
             return
         path = Path(args.write)
-        text = path.read_text(encoding="utf-8")
+        with open(path, encoding="utf-8", newline="") as fh:
+            text = fh.read()
         start, end = "<!-- matrix:start -->", "<!-- matrix:end -->"
         if text.count(start) != 1 or text.count(end) != 1:
             fail("%s needs exactly one %s and one %s" % (path, start, end))

@@ -1,6 +1,6 @@
 {
   "updated": "2026-12-14",
-  "about": "Default picks per task, best first. Notation: <cli> <model>[<effort for an easy instance>-<effort for a hard one>]. Opt-in models (Fable, Wonder Full) are skipped unless config.json allows them. Evidence per row: references/routing.md.",
+  "about": "Default picks per task, best first. Notation: <cli> <model>[<effort for an easy instance>-<effort for a hard one>]. Opt-in models (Fable, Wonder Full, Grok 4.7 Fast) are skipped unless config.json allows them. Evidence per row: references/routing.md.",
   "cli_defaults": {
     "claude": "claude sonnet[medium-high]",
     "codex": "codex sol[medium-high]",
@@ -17,7 +17,7 @@
     {"id": "research", "label": "Web research, current facts", "confidence": "medium", "picks": [
       {"pick": "agy neon[high-xhigh]", "why": "LiveBench Research 94.5% at xhigh; users' research model"},
       {"pick": "codex astra[medium-high]", "why": "OpenAI: Astra for research decisions; users"},
-      {"pick": "claude fable[high-xhigh]", "why": "LiveBench Research 94.5% at xhigh (opt-in)"},
+      {"pick": "claude fable[high-xhigh]", "why": "LiveBench Research 94.5% at xhigh"},
       {"pick": "claude opus[medium-high]", "why": "Anthropic: source gathering and citation checks"},
       {"pick": "grok grok 4.7[medium-high]", "why": "native web and X search; users: live social checks"}]},
     {"id": "implement", "label": "Implementation from a clear brief", "confidence": "medium", "picks": [
@@ -29,31 +29,31 @@
       {"pick": "codex astra[high-xhigh]", "why": "CursorBench 4.1 64.4% at xhigh; users"},
       {"pick": "agy neon[high-xhigh]", "why": "CursorBench 4.1 65.4% at xhigh; xhigh drains quota fast"},
       {"pick": "claude opus[high-xhigh]", "why": "users: stays on one project longest"},
-      {"pick": "claude fable[high-xhigh]", "why": "Anthropic: hardest long runs (opt-in)"},
+      {"pick": "claude fable[high-xhigh]", "why": "Anthropic: hardest long runs"},
       {"pick": "grok grok 4.7[high-xhigh]", "why": "xAI: multi-hour agentic work"}]},
     {"id": "debug", "label": "Debugging, root cause", "confidence": "medium", "picks": [
       {"pick": "agy neon[high-xhigh]", "why": "Google: repository-wide debugging; users' diagnosis model"},
       {"pick": "claude opus[high-xhigh]", "why": "SWE-bench Multimodal v2 70.2%, best repair rate"},
       {"pick": "codex astra[medium-high]", "why": "OpenAI: trace a bug across services; users: the fix"},
-      {"pick": "claude fable[high-xhigh]", "why": "SWE-bench Multimodal v2 62.3% at high (opt-in)"},
+      {"pick": "claude fable[high-xhigh]", "why": "SWE-bench Multimodal v2 62.3% at high"},
       {"pick": "muse wonder[high-xhigh]", "why": "Meta: debugging across large repos"}]},
     {"id": "review", "label": "Code review, second opinion", "review": true, "confidence": "high", "picks": [
       {"pick": "claude opus[high-xhigh]", "why": "MacroscopeBench F1 78.9 at xhigh, best recall"},
       {"pick": "codex astra[medium-high]", "why": "OpenAI: challenges assumptions; users: catches what others skip"},
       {"pick": "agy neon[high-xhigh]", "why": "MacroscopeBench F1 80.2 at high; Google: Orchestrator reviewer"},
-      {"pick": "claude fable[medium-high]", "why": "users' final-diff reviewer (opt-in)"},
+      {"pick": "claude fable[medium-high]", "why": "users' final-diff reviewer"},
       {"pick": "codex sol[high]", "why": "MacroscopeBench F1 81.7, 91.6% precision"}]},
     {"id": "architecture", "label": "Architecture, heavy decisions, plans", "review": true, "confidence": "medium", "picks": [
       {"pick": "codex astra[high-xhigh]", "why": "AI Decathlon architecture 91.7 at xhigh; OpenAI: complex decisions"},
       {"pick": "agy neon[high-xhigh]", "why": "users' plan model; Google: Orchestrator planner"},
       {"pick": "claude opus[high-xhigh]", "why": "Anthropic: architecture decisions, opusplan"},
-      {"pick": "claude fable[high-xhigh]", "why": "users: planning and killing bad approaches (opt-in)"},
+      {"pick": "claude fable[high-xhigh]", "why": "users: planning and killing bad approaches"},
       {"pick": "agy carbon[high]", "why": "Google: deep architectural judgment"}]},
     {"id": "refactor", "label": "Refactor or migration across files", "confidence": "high", "picks": [
       {"pick": "codex astra[medium-xhigh]", "why": "Code Migration v1.1 91.8% at max; OpenAI migration row"},
       {"pick": "claude sonnet[high-xhigh]", "why": "Code Migration v1.1 86.9% at max"},
       {"pick": "agy neon[high-xhigh]", "why": "Google: multi-file refactoring; users: cutting layers"},
-      {"pick": "claude fable[high]", "why": "Code Migration v1.1 83.3% at high (opt-in)"}]},
+      {"pick": "claude fable[high]", "why": "Code Migration v1.1 83.3% at high"}]},
     {"id": "tests", "label": "Writing tests", "confidence": "medium", "picks": [
       {"pick": "claude sonnet[medium-high]", "why": "SWE Atlas test writing; users: prunes low-value tests"},
       {"pick": "codex sol[medium-high]", "why": "OpenAI: write and test code"},
@@ -65,13 +65,13 @@
       {"pick": "agy neon[medium-high]", "why": "users: polish pass"},
       {"pick": "claude sonnet[medium-high]", "why": "WebDev Arena frontend 1812"}]},
     {"id": "design", "label": "UI/UX design and polish", "confidence": "medium", "picks": [
-      {"pick": "claude fable[high-xhigh]", "why": "LiveBench Design 85.1% at xhigh; users: taste (opt-in)"},
+      {"pick": "claude fable[high-xhigh]", "why": "LiveBench Design 85.1% at xhigh; users: taste"},
       {"pick": "codex astra[medium-xhigh]", "why": "LiveBench Design 84.3%; OpenAI: distinctive visual style"},
       {"pick": "claude opus[high-xhigh]", "why": "LiveBench Design 83.3%; Anthropic: graphics and polish"},
       {"pick": "agy neon[high-xhigh]", "why": "LiveBench Design 81.5% at xhigh"}]},
     {"id": "3d", "label": "3D in code: WebGL, three.js, games", "confidence": "high", "picks": [
       {"pick": "codex astra[high-xhigh]", "why": "WebDev Arena 3D 2066, 152 points ahead; OpenAI 3D matrix; users"},
-      {"pick": "claude fable[xhigh]", "why": "WebDev Arena 3D 1914 (opt-in)"},
+      {"pick": "claude fable[xhigh]", "why": "WebDev Arena 3D 1914"},
       {"pick": "claude opus[high-xhigh]", "why": "WebDev Arena 3D 1893"},
       {"pick": "agy carbon[high]", "why": "Google: full-stack web and 3D apps"},
       {"pick": "muse wonder[high-xhigh]", "why": "Muse Code builds three.js scenes; for mesh files see asset-3d"}]},
@@ -111,7 +111,7 @@
       {"pick": "claude opus[high-xhigh]", "why": "users: the audit pass after Neon"}]},
     {"id": "data", "label": "Data analysis, SQL, math", "confidence": "medium", "picks": [
       {"pick": "codex astra[high-xhigh]", "why": "Argo-Bench 66.8 at xhigh; OpenAI: data analysis #1"},
-      {"pick": "claude fable[high-xhigh]", "why": "Argo-Bench 70.0 at xhigh (opt-in)"},
+      {"pick": "claude fable[high-xhigh]", "why": "Argo-Bench 70.0 at xhigh"},
       {"pick": "agy neon[high-xhigh]", "why": "Argo-Bench 64.4 at high"},
       {"pick": "claude opus[high]", "why": "users: finance analysis with Astra"},
       {"pick": "grok grok 4.7[high-xhigh]", "why": "xAI: data science and finance"}]},
@@ -123,7 +123,7 @@
     {"id": "copy", "label": "Marketing copy, prose", "confidence": "medium", "picks": [
       {"pick": "claude sonnet[medium-high]", "why": "AI Writing Benchmark sales 98.0"},
       {"pick": "codex terra[medium-high]", "why": "AI Writing Benchmark sales 97.6; OpenAI: natural writing"},
-      {"pick": "claude fable[high]", "why": "AI Writing Benchmark sales 96.9; Arena creative #1 (opt-in)"},
+      {"pick": "claude fable[high]", "why": "AI Writing Benchmark sales 96.9; Arena creative #1"},
       {"pick": "grok grok 4.7[medium-high]", "why": "AI Writing Benchmark sales 95.6"}]},
     {"id": "seo", "label": "SEO", "confidence": "low", "picks": [
       {"pick": "codex astra[medium-high]", "why": "users: multi-site keyword work"},

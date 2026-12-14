@@ -18,13 +18,13 @@ An [Agent Skill][agentskills] for [Claude Code][claude] · [Codex][codex] · [Gr
 
 ```text
 you    /delegate find out why the payment tests flake on CI
-agent  Spawning Sol high for the debugging.
+agent  Spawning Neon high for the debugging.
        … 6 min later …
-agent  Sol traced it to a shared fixture clock. I agree with the fix, not with
+agent  Neon traced it to a shared fixture clock. I agree with the fix, not with
        the retry it added. Applying the fix, dropping the retry.
 ```
 
-Every coding agent is best at something. One vendor's model writes the cleanest UI, another finds the bug, a third catches what the first two missed in review. **Delegator** lets the agent you already work in hand each task to the one that fits: another CLI, the right model, the right effort. It checks first which CLIs you have, how you pay for them, and which one is close to its usage limit.
+Every coding agent is best at something. One vendor's model writes the cleanest UI, another finds the bug, a third catches what the first two missed in review. **Delegator** lets the agent you already work in hand each task to the one that fits: another CLI, the right model, the right effort. It checks first which CLIs you have installed and logged in, which models your account offers, and which one is at or near its usage limit.
 
 You stay in your agent. It becomes the parent. For each task it picks a CLI, writes a brief, runs that CLI in the background, reads the report, and tells you what it agrees with, what it does not, and what it will do next. The child is not an oracle: a model that reviews its own work repeats its own blind spots, and the parent's judgment is the point.
 
@@ -38,7 +38,7 @@ You stay in your agent. It becomes the parent. For each task it picks a CLI, wri
            └──────────────────────────┬──────────────────────────┘
                                       ▼
            ┌──────────── what this machine can run ──────────────┐
-           │ installed? logged in? on your plan? cooling off     │
+           │ installed? logged in? in your catalog? cooling off  │
            │ after a usage limit? switched off in your config?   │
            └──────────────────────────┬──────────────────────────┘
                                       ▼
@@ -57,17 +57,17 @@ You stay in your agent. It becomes the parent. For each task it picks a CLI, wri
 | Task | 1st | 2nd | 3rd | Also good |
 |---|---|---|---|---|
 | **Lookup, extraction, summary** <br><sub>`lookup`</sub> | Luna low–med `codex` | Haiku low–med `claude` | Hydrogen low–med `agy` | Ember low–med `muse` |
-| **Web research, current facts** <br><sub>`research`</sub> | Neon high–xhigh `agy` | Astra med–high `codex` | Fable high–xhigh `claude` | Opus med–high `claude` · Grok 4.7 med–high `grok` |
+| **Web research, current facts** <br><sub>`research`</sub> | Neon high–xhigh `agy` | Astra med–high `codex` | Fable\* high–xhigh `claude` | Opus med–high `claude` · Grok 4.7 med–high `grok` |
 | **Implementation from a clear brief** <br><sub>`implement`</sub> | Astra med–high `codex` | Sonnet med–high `claude` | Neon med–high `agy` | Sol med–high `codex` |
-| **Large feature, long autonomous run** <br><sub>`feature`</sub> | Astra high–xhigh `codex` | Neon high–xhigh `agy` | Opus high–xhigh `claude` | Fable high–xhigh `claude` · Grok 4.7 high–xhigh `grok` |
-| **Debugging, root cause** <br><sub>`debug`</sub> | Neon high–xhigh `agy` | Opus high–xhigh `claude` | Astra med–high `codex` | Fable high–xhigh `claude` · Muse high–xhigh `muse` |
-| **Code review, second opinion** <br><sub>`review`</sub> | Opus high–xhigh `claude` | Astra med–high `codex` | Neon high–xhigh `agy` | Fable med–high `claude` · Sol high `codex` |
-| **Architecture, heavy decisions, plans** <br><sub>`architecture`</sub> | Astra high–xhigh `codex` | Neon high–xhigh `agy` | Opus high–xhigh `claude` | Fable high–xhigh `claude` · Carbon high `agy` |
-| **Refactor or migration across files** <br><sub>`refactor`</sub> | Astra med–xhigh `codex` | Sonnet high–xhigh `claude` | Neon high–xhigh `agy` | Fable high `claude` |
+| **Large feature, long autonomous run** <br><sub>`feature`</sub> | Astra high–xhigh `codex` | Neon high–xhigh `agy` | Opus high–xhigh `claude` | Fable\* high–xhigh `claude` · Grok 4.7 high–xhigh `grok` |
+| **Debugging, root cause** <br><sub>`debug`</sub> | Neon high–xhigh `agy` | Opus high–xhigh `claude` | Astra med–high `codex` | Fable\* high–xhigh `claude` · Wonder high–xhigh `muse` |
+| **Code review, second opinion** <br><sub>`review`</sub> | Opus high–xhigh `claude` | Astra med–high `codex` | Neon high–xhigh `agy` | Fable\* med–high `claude` · Sol high `codex` |
+| **Architecture, heavy decisions, plans** <br><sub>`architecture`</sub> | Astra high–xhigh `codex` | Neon high–xhigh `agy` | Opus high–xhigh `claude` | Fable\* high–xhigh `claude` · Carbon high `agy` |
+| **Refactor or migration across files** <br><sub>`refactor`</sub> | Astra med–xhigh `codex` | Sonnet high–xhigh `claude` | Neon high–xhigh `agy` | Fable\* high `claude` |
 | **Writing tests** <br><sub>`tests`</sub> | Sonnet med–high `claude` | Sol med–high `codex` | Hydrogen med–high `agy` | Opus med–high `claude` |
 | **Frontend UI build** <br><sub>`frontend`</sub> | Astra med–xhigh `codex` | Opus med–high `claude` | Neon med–high `agy` | Sonnet med–high `claude` |
-| **UI/UX design and polish** <br><sub>`design`</sub> | Fable high–xhigh `claude` | Astra med–xhigh `codex` | Opus high–xhigh `claude` | Neon high–xhigh `agy` |
-| **3D in code: WebGL, three.js, games** <br><sub>`3d`</sub> | Astra high–xhigh `codex` | Fable xhigh `claude` | Opus high–xhigh `claude` | Carbon high `agy` · Muse high–xhigh `muse` |
+| **UI/UX design and polish** <br><sub>`design`</sub> | Fable\* high–xhigh `claude` | Astra med–xhigh `codex` | Opus high–xhigh `claude` | Neon high–xhigh `agy` |
+| **3D in code: WebGL, three.js, games** <br><sub>`3d`</sub> | Astra high–xhigh `codex` | Fable\* xhigh `claude` | Opus high–xhigh `claude` | Carbon high `agy` · Wonder high–xhigh `muse` |
 | **Images: icons, sprites, banners, UI art** <br><sub>`image`</sub> | Neon low–med `agy` | Terra low–med `codex` | Spark low–med `muse` |  |
 | **Image edits: cutouts, restyles, variants** <br><sub>`image-edit`</sub> | Neon low–med `agy` | Terra low–med `codex` | Spark low–med `muse` |  |
 | **3D asset files: GLB meshes, Blender** <br><sub>`asset-3d`</sub> | Spark med–high `muse` | Astra high–xhigh `codex` | Neon high–xhigh `agy` |  |
@@ -75,41 +75,41 @@ You stay in your agent. It becomes the parent. For each task it picks a CLI, wri
 | **Computer use, workflow simulation** <br><sub>`computer-use`</sub> | Astra med–high `codex` | Terra med–high `codex` | Neon high–xhigh `agy` | Opus med–high `claude` |
 | **Shell, infra, CI** <br><sub>`devops`</sub> | Astra med–high `codex` | Sonnet med–high `claude` | Neon high–xhigh `agy` | Ember med–high `muse` |
 | **Security audit** <br><sub>`security`</sub> | Astra high–xhigh `codex` | Carbon high `agy` | Grok 4.7 high–xhigh `grok` | Opus high–xhigh `claude` |
-| **Data analysis, SQL, math** <br><sub>`data`</sub> | Astra high–xhigh `codex` | Fable high–xhigh `claude` | Neon high–xhigh `agy` | Opus high `claude` · Grok 4.7 high–xhigh `grok` |
+| **Data analysis, SQL, math** <br><sub>`data`</sub> | Astra high–xhigh `codex` | Fable\* high–xhigh `claude` | Neon high–xhigh `agy` | Opus high `claude` · Grok 4.7 high–xhigh `grok` |
 | **Docs, READMEs** <br><sub>`docs`</sub> | Sonnet med–high `claude` | Terra med–high `codex` | Grok 4.7 med–high `grok` | Luna high `codex` |
-| **Marketing copy, prose** <br><sub>`copy`</sub> | Sonnet med–high `claude` | Terra med–high `codex` | Fable high `claude` | Grok 4.7 med–high `grok` |
+| **Marketing copy, prose** <br><sub>`copy`</sub> | Sonnet med–high `claude` | Terra med–high `codex` | Fable\* high `claude` | Grok 4.7 med–high `grok` |
 | **SEO** <br><sub>`seo`</sub> | Astra med–high `codex` | Neon med–high `agy` | Opus med–high `claude` | Grok 4.7 med–high `grok` |
 | **Translation, localization** <br><sub>`translate`</sub> | Opus med–high `claude` | Neon med–high `agy` | Sonnet med `claude` | Sol med `codex` |
 <!-- matrix:end -->
 
-**How to read it.** `Sol high–xhigh` means GPT-6.2 Sol at `high` for an easy instance of the task and `xhigh` for a hard one; `normal` lands in between. Each row prefers a different vendor for its fallbacks, so a missing CLI never leaves a task without a pick.
+**How to read it.** `Astra med–xhigh` means GPT-6.3 Astra at `medium` for an easy instance of the task, `high` for a normal one, and `xhigh` for a hard one. A `*` marks an opt-in pick, skipped unless you allow it. Each row prefers a different vendor for its fallbacks, so a missing CLI never leaves a task without a pick.
 
-The ranks come from three kinds of evidence, read in December 2026: independent benchmarks (Terminal-Bench, SWE-style suites, OSWorld, arena leaderboards), each vendor's own guidance on which model and effort to use for what, and what experienced users report from daily work. Sources per row are in [references/routing.md](references/routing.md). Media rows list only what a CLI makes on your plan; video and audio need paid APIs today, so they are [left out](references/routing.md#not-in-the-matrix). Model ids, prices, and efforts are in [references/models.md](references/models.md).
+The ranks come from three kinds of evidence, read in December 2026: independent benchmarks (Terminal-Bench, SWE-style suites, LiveBench, Artificial Analysis and Arena leaderboards), each vendor's own guidance on which model and effort to use for what, and what experienced users report from daily work. Sources per row are in [references/routing.md](references/routing.md). Media rows list only what a CLI makes on your plan; video and audio need paid APIs today, so they are [left out](references/routing.md#not-in-the-matrix). Model ids, prices, and efforts are in [references/models.md](references/models.md).
 
 > [!NOTE]
-> The matrix never picks `max` or `ultra` effort, Fable, Wonder Full, or Grok 4.7 Fast on its own. Those cost extra credits, need a higher plan, or cost double. Name them, or allow them in your config.
+> The matrix never picks `max` or `ultra` effort, Fable, Wonder Full, or Grok 4.7 Fast on its own. Those cost extra credits, need a higher plan, or cost double. Name them when you delegate, or add Fable to `allow` in your config to give it its ranked spots back. The shipped rows stop at `xhigh`, so allowing `max` matters only in a row of your own (`routes`).
 
 ## What three $100 plans get you
 
-One plan from each of the three big vendors, about $300 a month, covers every first pick in the matrix except 3D asset files.
+Delegator works with whatever CLIs you already have, even just one. With one plan from each of the three big vendors, about $300 a month, every first pick in the matrix is covered except 3D asset files.
 
 | | Claude Max · $100 | ChatGPT Pro 100 · $100 | Google AI Ultra 5x · $99.99 |
 |---|---|---|---|
 | **CLI** | Claude Code | Codex | Antigravity (`agy`) |
 | **Models** | Opus 5.5, Sonnet 5.5, Haiku 5.5; Fable up to half the weekly limit | GPT-6.3 Astra, 6.2 Sol, 6.1 Terra, 6 Luna | Gemini 4 Neon, Carbon, Hydrogen; also Claude Opus and Sonnet |
 | **Limits** | 5× Pro, per 5 hours and per week | no 5-hour limit; a weekly allowance | 5× AI Pro; refills every 5 hours up to a weekly cap |
-| **Images in the CLI** | none | `$imagegen` (gpt-image-2), at 3–5× the usual quota | Nano Banana 3, transparent PNGs |
-| **First pick in** | 6 rows: review, tests, docs, copy, translation, design (Fable) | 13 rows, among them implementation, long features, architecture, frontend, computer use, security | 4 rows: research, debugging, images, image edits |
+| **Images in the CLI** | none | `$imagegen` (gpt-image-2); image turns use limits 3–5× faster | Nano Banana 3, transparent PNGs |
+| **First pick in** | 5 rows: review, tests, docs, copy, translation (6 with Fable allowed: design) | 14 rows, among them implementation, long features, architecture, frontend, computer use, security | 4 rows: research, debugging, images, image edits |
 
 What that buys in practice:
 
 - **A real second opinion every time.** Code one vendor wrote is reviewed by another.
-- **No dead stops.** When one plan hits its window, work moves to the next pick instead of waiting.
+- **No dead stops.** When one CLI hits its limit, new tasks skip it until the reset and go to the next pick.
 - **The right model per step**, at an effort set by difficulty, without you picking.
 
-Users report the same shape: the 5-hour cap is what people hit on Claude Max, Pro 100 is the plan for sessions that run past five hours, and Antigravity's quota runs out first. Parallel lanes are what make $100 feel small on any vendor. Grok Build (The X Subscription, Super at $100) and Muse Code (Power at $50, the only CLI that writes 3D asset files) route too.
+Heavy users in December 2026 described the same shape: the 5-hour cap is what they hit on Claude Max, Pro 100 is their pick for sessions that run past five hours, and Antigravity's quota is the one they burn through first. Parallel agents are what make $100 feel small on any vendor ([1](https://www.reddit.com/r/digialps/comments/1yaokdt/chatgpt_vs_claude_vs_gemini_usage_limits_straight/), [2](https://www.reddit.com/r/AntigravityGoogle/comments/1yigwx3/i_bought_google_ai_pro_and_burned_a_5hour_window/), [3](https://news.ycombinator.com/item?id=50807558)). Grok Build ([X Subscription](https://docs.grok.com/x-subscription/pricing), Super at $100) and Muse Code ([every plan](https://dev.meta.ai/docs/muse-code/subscriptions) includes the 3D asset tool, from $5) route too.
 
-<sub>Plans and prices as of 2026-12-14 from [claude.com/pricing](https://claude.com/pricing), [OpenAI's Pro plans](https://help.openai.com/en/articles/9793128-about-chatgpt-pro-plans), and [Google AI plans](https://gemini.google/subscriptions/). They change often; check before you buy.</sub>
+<sub>Plans and prices as of 2026-12-14 from [claude.com/pricing](https://claude.com/pricing), [OpenAI's Pro plans](https://help.openai.com/en/articles/9793128-about-chatgpt-pro-plans), [Codex pricing](https://learn.chatgpt.com/docs/pricing), [Google AI plans](https://gemini.google/subscriptions/) and [Antigravity plans](https://antigravity.google/docs/plans). They change often; check before you buy.</sub>
 
 ## It knows what you have
 
@@ -121,16 +121,19 @@ grok    ok    logged-in      account
 agy     ok    login-unknown  -  catalog: 14 ids
 cursor  ok    logged-in      -
 muse    ok    login-unknown  -
+config: ~/.config/delegator/config.json (none; route.py init writes one)
 
 $ python scripts/route.py pick review --difficulty hard --self anthropic
-PICK  agy gemini-4-neon xhigh  [review, hard, rank 1, spawn]
-SAY   Spawning Neon xhigh for <task>.
-ARGS  --backend agy --model gemini-4-neon --effort xhigh --tag review
-NEXT  codex gpt-6.3-astra high
+PICK  codex gpt-6.3-astra high  [review, hard, rank 2, spawn]
+SAY   Spawning Astra high for <task>.
+ARGS  --backend codex --model gpt-6.3-astra --effort high --tag review
+NEXT  agy gemini-4-neon xhigh
+NEXT  codex gpt-6.2-sol high
 SKIP  claude claude-opus-5-5: same vendor as you; a review needs another vendor
+SKIP  claude claude-fable-5-2: same vendor as you; a review needs another vendor
 ```
 
-The scan reads only what each CLI's own login command prints, caches it for 24 hours, and never touches credentials. Subscriptions are the default assumption. If you pay with credits or an API key, or want a different order, write it down once:
+The scan reads only what each CLI's own login and model-list commands print, caches it for 24 hours, and never touches credentials. Only agy offers a quota query (`agy usage --json`); the others are skipped after a real limit, until its reset. Subscriptions are the default assumption, so picks that bill credits stay off unless you opt in. To switch a CLI off, opt in, or set your own order, write a config once (`~/.config/delegator/config.json`, `%APPDATA%\delegator\config.json` on Windows):
 
 ```console
 $ python scripts/route.py init        # writes config.json from the scan
@@ -139,12 +142,12 @@ $ python scripts/route.py init        # writes config.json from the scan
 ```json
 {
   "clis":   { "grok": { "use": false } },
-  "allow":  ["fable", "max"],
+  "allow":  ["fable"],
   "routes": { "copy": ["claude opus[medium-high]", "agy neon[medium]"] }
 }
 ```
 
-`use: false` takes a CLI out. `allow` opts in the expensive picks. `routes` replaces a row with your own ranking, in the same notation the matrix uses.
+`use: false` takes a CLI out. `allow` opts in the expensive picks: models such as Fable, or efforts such as `max` in your own rows. `routes` replaces a row with your own ranking, in the same notation the matrix uses.
 
 ## The delegation loop
 

@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -118,6 +119,69 @@ class Route(unittest.TestCase):
         self.assertEqual((muse["model"], muse["effort"]), ("muse-spark-1.3", "medium"))
         # Reviewing OpenAI's work from Claude: skip both vendors.
         self.assertIsNone(self.run_pick("review", self_vendor="anthropic", skip=("openai",))["pick"])
+
+    def test_skip_matches_the_model_maker_not_the_cli(self):
+        agy_opus = scan()
+        agy_opus["clis"]["agy"]["catalog"].append("claude-opus-5-5")
+        config = {"routes": {"review": ["agy claude-opus-5-5", "grok grok 4.7[high]"]}}
+        got = lambda **kw: self.run_pick("review", scan=agy_opus, config=config, self_vendor="openai", **kw)["pick"]["cli"]  # noqa: E731
+        self.assertEqual(got(skip=("Anthropic",)), "grok")   # Opus via agy is still Anthropic's
+        self.assertEqual(got(skip=("google",)), "agy")       # Google serving it does not make it Google's
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            got(skip=("antropic",))
+
+    def test_review_needs_a_known_other_vendor(self):
+        odd = scan()
+        odd["clis"]["agy"]["catalog"].append("mystery-1")
+        config = {"routes": {"review": ["agy mystery-1", "codex sol[high]"]}}
+        result = self.run_pick("review", scan=odd, config=config, self_vendor="anthropic")
+        self.assertEqual(result["pick"]["cli"], "codex")
+        self.assertIn("maker unknown", result["skipped"][0]["reason"])
+
+    def test_agy_catalog_limits_effort_and_matches_exact_ids(self):
+        # Catalog has Neon at medium and high only: hard on [medium-xhigh] gets high, not xhigh.
+        config = {"routes": {"debug": ["agy neon[medium-xhigh]"]}}
+        self.assertEqual(self.run_pick(difficulty="hard", config=config)["pick"]["effort"], "high")
+        self.assertEqual(route.catalog_efforts("agy", "gemini-4-neon", ["gemini-4-neon-foo"]), set())
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            route.parse_pick("agy gemini-4-neon-high[medium]")
+
+    def test_agy_logged_out_is_not_available(self):
+        probe = lambda name, spec: {"state": "ok", "version": "1", "login": "login-unknown", "login_text": ""}  # noqa: E731
+        data = route.detect(refresh=True, probe=probe, catalog=lambda: "not-logged-in")
+        self.assertEqual(data["clis"]["agy"]["state"], "not-logged-in")
+
+    def test_quota_reading_past_its_reset_is_ignored(self):
+        past = [{"group": "Gemini", "window": "5h", "remaining": 0.01, "reset": "2020-01-01T00:00:00Z"}]
+        self.assertIsNone(route.near_limit("agy", "gemini-4-neon", {}, lambda cli: past))
+
+    def test_effort_without_an_ordered_list_and_empty_routes(self):
+        self.assertEqual(route.choose_effort("cursor", "x", "medium", "high", "hard", set()), "high")
+        self.assertEqual(route.choose_effort("cursor", "x", "medium", "high", "normal", set()), "medium")
+        self.assertIs(route.choose_effort("cursor", "x", "max", "max", "hard", set()), False)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.run_pick(config={"routes": {"debug": []}})
+
+    def test_state_migration_race_uses_the_winner(self):
+        parent = Path(tempfile.mkdtemp())
+        (parent / "harness-subagent").mkdir()
+        env = {k: v for k, v in os.environ.items() if k != "DELEGATOR_STATE"}
+        env.update(LOCALAPPDATA=str(parent), XDG_STATE_HOME=str(parent))
+        real = Path.rename
+
+        def lose_race(self, target):  # another process moves it first
+            real(self, target)
+            raise FileNotFoundError(str(self))
+        with unittest.mock.patch.dict(os.environ, env, clear=True), unittest.mock.patch.object(Path, "rename", lose_race):
+            self.assertEqual(runs.state_dir(), parent / "delegator")
+        self.assertFalse((parent / "harness-subagent").exists())
+
+    def test_named_model_wins_and_gets_a_valid_effort(self):
+        # Carbon is not in the debug row and takes low..high: agy's row range high-xhigh... clamps to high.
+        head = self.run_pick(model="carbon", difficulty="hard", scan=scan(agy="missing"))["pick"]
+        self.assertEqual((head["cli"], head["model"], head["effort"], head["named"]), ("agy", "gemini-4-carbon", "high", True))
+        # Named on a review task while you are that vendor: the user wins.
+        self.assertEqual(self.run_pick("review", model="opus", self_vendor="anthropic")["pick"]["model"], "claude-opus-5-5")
 
     def test_max_needs_allow(self):
         cfg = {"routes": {"debug": ["claude opus[high-max]"]}}

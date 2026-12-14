@@ -8,7 +8,7 @@ Three kinds of evidence, gathered in parallel by three models of three vendors a
 - **Vendors.** Each vendor's own statement of which model and effort to use for which work.
 - **Users.** What practitioners who run these CLIs daily report, from X, Reddit and Hacker News, mid-October to mid-December 2026.
 
-Where the three disagree, a row ranks a model higher when two kinds agree. Effort ranges start at the vendor's recommended level for easy work and stop at `xhigh`: `max` and `ultra` cost far more for small gains, so the router uses them only when allowed. Fable leads several rows but can bill usage credits under `claude -p`, so it keeps its rank and is skipped unless allowed. Benchmarks often report `max`; a pick that says `xhigh` is the highest default the router will use.
+Where the three disagree, a row ranks a model higher when two kinds agree. Effort ranges start at the vendor's recommended level for easy work and stop at `xhigh`: `max` and `ultra` cost far more for small gains, so the router uses them only when allowed. Fable ranks near the top of several rows and leads design, but it can bill usage credits under `claude -p`, so it keeps its rank and is skipped unless allowed. Benchmarks often report `max`; a pick that says `xhigh` is the highest default the router will use.
 
 Confidence says how much the order would survive a new data point: **high** when all three kinds agree, **low** when one thin source decides it.
 
@@ -65,7 +65,7 @@ Confidence says how much the order would survive a new data point: **high** when
 
 1. `agy neon[high-xhigh]` — LiveBench Research 94.5% at xhigh; users' research model
 2. `codex astra[medium-high]` — OpenAI: Astra for research decisions; users
-3. `claude fable[high-xhigh]` — LiveBench Research 94.5% at xhigh (opt-in) *(opt-in)*
+3. `claude fable[high-xhigh]` — LiveBench Research 94.5% at xhigh *(opt-in)*
 4. `claude opus[medium-high]` — Anthropic: source gathering and citation checks
 5. `grok grok 4.7[medium-high]` — native web and X search; users: live social checks
 
@@ -98,7 +98,7 @@ Confidence says how much the order would survive a new data point: **high** when
 1. `codex astra[high-xhigh]` — CursorBench 4.1 64.4% at xhigh; users
 2. `agy neon[high-xhigh]` — CursorBench 4.1 65.4% at xhigh; xhigh drains quota fast
 3. `claude opus[high-xhigh]` — users: stays on one project longest
-4. `claude fable[high-xhigh]` — Anthropic: hardest long runs (opt-in) *(opt-in)*
+4. `claude fable[high-xhigh]` — Anthropic: hardest long runs *(opt-in)*
 5. `grok grok 4.7[high-xhigh]` — xAI: multi-hour agentic work
 
 - Benchmarks: [CursorBench 4.1](https://cursor.com/cursorbench)
@@ -114,7 +114,7 @@ Confidence says how much the order would survive a new data point: **high** when
 1. `agy neon[high-xhigh]` — Google: repository-wide debugging; users' diagnosis model
 2. `claude opus[high-xhigh]` — SWE-bench Multimodal v2 70.2%, best repair rate
 3. `codex astra[medium-high]` — OpenAI: trace a bug across services; users: the fix
-4. `claude fable[high-xhigh]` — SWE-bench Multimodal v2 62.3% at high (opt-in) *(opt-in)*
+4. `claude fable[high-xhigh]` — SWE-bench Multimodal v2 62.3% at high *(opt-in)*
 5. `muse wonder[high-xhigh]` — Meta: debugging across large repos
 
 - Benchmarks: [SWE-bench Multimodal v2 (Vals)](https://www.vals.ai/benchmarks/swebench-multimodal)
@@ -130,7 +130,7 @@ Confidence says how much the order would survive a new data point: **high** when
 1. `claude opus[high-xhigh]` — MacroscopeBench F1 78.9 at xhigh, best recall
 2. `codex astra[medium-high]` — OpenAI: challenges assumptions; users: catches what others skip
 3. `agy neon[high-xhigh]` — MacroscopeBench F1 80.2 at high; Google: Orchestrator reviewer
-4. `claude fable[medium-high]` — users' final-diff reviewer (opt-in) *(opt-in)*
+4. `claude fable[medium-high]` — users' final-diff reviewer *(opt-in)*
 5. `codex sol[high]` — MacroscopeBench F1 81.7, 91.6% precision
 
 - Benchmarks: [MacroscopeBench, December board](https://macroscope.com/benchmark)
@@ -146,7 +146,7 @@ Confidence says how much the order would survive a new data point: **high** when
 1. `codex astra[high-xhigh]` — AI Decathlon architecture 91.7 at xhigh; OpenAI: complex decisions
 2. `agy neon[high-xhigh]` — users' plan model; Google: Orchestrator planner
 3. `claude opus[high-xhigh]` — Anthropic: architecture decisions, opusplan
-4. `claude fable[high-xhigh]` — users: planning and killing bad approaches (opt-in) *(opt-in)*
+4. `claude fable[high-xhigh]` — users: planning and killing bad approaches *(opt-in)*
 5. `agy carbon[high]` — Google: deep architectural judgment
 
 - Benchmarks: [AI Decathlon system architecture (Codex cohort only)](https://www.benchmarkalmanac.com/benchmarks/ai-all-round-bench/)
@@ -162,7 +162,7 @@ Confidence says how much the order would survive a new data point: **high** when
 1. `codex astra[medium-xhigh]` — Code Migration v1.1 91.8% at max; OpenAI migration row
 2. `claude sonnet[high-xhigh]` — Code Migration v1.1 86.9% at max
 3. `agy neon[high-xhigh]` — Google: multi-file refactoring; users: cutting layers
-4. `claude fable[high]` — Code Migration v1.1 83.3% at high (opt-in) *(opt-in)*
+4. `claude fable[high]` — Code Migration v1.1 83.3% at high *(opt-in)*
 
 - Benchmarks: [Code Migration v1.1 (Vals)](https://www.vals.ai/benchmarks/code-migration-v1-1)
 - Vendors: [OpenAI model selection (migrate an app)](https://learn.chatgpt.com/docs/model-selection)
@@ -204,7 +204,7 @@ Confidence says how much the order would survive a new data point: **high** when
 
 `design` · confidence: **medium**
 
-1. `claude fable[high-xhigh]` — LiveBench Design 85.1% at xhigh; users: taste (opt-in) *(opt-in)*
+1. `claude fable[high-xhigh]` — LiveBench Design 85.1% at xhigh; users: taste *(opt-in)*
 2. `codex astra[medium-xhigh]` — LiveBench Design 84.3%; OpenAI: distinctive visual style
 3. `claude opus[high-xhigh]` — LiveBench Design 83.3%; Anthropic: graphics and polish
 4. `agy neon[high-xhigh]` — LiveBench Design 81.5% at xhigh
@@ -220,7 +220,7 @@ Confidence says how much the order would survive a new data point: **high** when
 `3d` · confidence: **high**
 
 1. `codex astra[high-xhigh]` — WebDev Arena 3D 2066, 152 points ahead; OpenAI 3D matrix; users
-2. `claude fable[xhigh]` — WebDev Arena 3D 1914 (opt-in) *(opt-in)*
+2. `claude fable[xhigh]` — WebDev Arena 3D 1914 *(opt-in)*
 3. `claude opus[high-xhigh]` — WebDev Arena 3D 1893
 4. `agy carbon[high]` — Google: full-stack web and 3D apps
 5. `muse wonder[high-xhigh]` — Muse Code builds three.js scenes; for mesh files see asset-3d
@@ -350,7 +350,7 @@ Confidence says how much the order would survive a new data point: **high** when
 `data` · confidence: **medium**
 
 1. `codex astra[high-xhigh]` — Argo-Bench 66.8 at xhigh; OpenAI: data analysis #1
-2. `claude fable[high-xhigh]` — Argo-Bench 70.0 at xhigh (opt-in) *(opt-in)*
+2. `claude fable[high-xhigh]` — Argo-Bench 70.0 at xhigh *(opt-in)*
 3. `agy neon[high-xhigh]` — Argo-Bench 64.4 at high
 4. `claude opus[high]` — users: finance analysis with Astra
 5. `grok grok 4.7[high-xhigh]` — xAI: data science and finance
@@ -380,7 +380,7 @@ Confidence says how much the order would survive a new data point: **high** when
 
 1. `claude sonnet[medium-high]` — AI Writing Benchmark sales 98.0
 2. `codex terra[medium-high]` — AI Writing Benchmark sales 97.6; OpenAI: natural writing
-3. `claude fable[high]` — AI Writing Benchmark sales 96.9; Arena creative #1 (opt-in) *(opt-in)*
+3. `claude fable[high]` — AI Writing Benchmark sales 96.9; Arena creative #1 *(opt-in)*
 4. `grok grok 4.7[medium-high]` — AI Writing Benchmark sales 95.6
 
 - Benchmarks: [AI Writing Benchmark, English marketing and sales](https://aiwritingbenchmark.com/leaderboard/?category=marketing_sales)

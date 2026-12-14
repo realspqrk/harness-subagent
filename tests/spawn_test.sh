@@ -2,8 +2,9 @@
 # Behavior checks for spawn.sh and the model registry. No live CLIs.
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
-# The nested-spawn guard would refuse every dry-run inside a spawned child.
-unset DELEGATOR_RUN
+# The nested-spawn guard would refuse every dry-run inside a spawned child (old name too:
+# spawn.sh maps it back to DELEGATOR_RUN).
+unset DELEGATOR_RUN HARNESS_SUBAGENT_RUN
 
 # --- registry ---
 
@@ -566,6 +567,14 @@ if [[ "$ec" -eq 0 ]] && ! grep -q '"oldname"' "$DELEGATOR_STATE/runs.jsonl"; the
   ok "rename: the old HARNESS_SUBAGENT_LEDGER name still works"
 else
   fail_msg "old env name (exit=$ec)"
+fi
+new_run
+# A value that spans lines must not be read as a variable name.
+run_cmd env MULTILINE=$'hello\nHARNESS_SUBAGENT_RUN=fake\nend' PATH="$STUBS:$PATH" STUB_OUT='VERDICT — X' "$BASH_BIN" "$SPAWN" --model Sonnet --tag multiline --project "$ROOT" --run "$run"
+if [[ "$ec" -eq 0 ]]; then
+  ok "rename: a multi-line env value is not taken for an old variable name"
+else
+  fail_msg "multi-line env value (exit=$ec)"
 fi
 
 # --- supervisor: wall clock, cancellation, concurrency slots (scripts/supervise.py) ---
