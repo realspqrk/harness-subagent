@@ -69,12 +69,26 @@
       {"pick": "codex astra[medium-xhigh]", "why": "LiveBench Design 84.3%; OpenAI: distinctive visual style"},
       {"pick": "claude opus[high-xhigh]", "why": "LiveBench Design 83.3%; Anthropic: graphics and polish"},
       {"pick": "agy neon[high-xhigh]", "why": "LiveBench Design 81.5% at xhigh"}]},
-    {"id": "3d", "label": "3D, WebGL, three.js, games", "confidence": "high", "picks": [
+    {"id": "3d", "label": "3D in code: WebGL, three.js, games", "confidence": "high", "picks": [
       {"pick": "codex astra[high-xhigh]", "why": "WebDev Arena 3D 2066, 152 points ahead; OpenAI 3D matrix; users"},
       {"pick": "claude fable[xhigh]", "why": "WebDev Arena 3D 1914 (opt-in)"},
       {"pick": "claude opus[high-xhigh]", "why": "WebDev Arena 3D 1893"},
       {"pick": "agy carbon[high]", "why": "Google: full-stack web and 3D apps"},
-      {"pick": "muse wonder[high-xhigh]", "why": "Muse Code ships 3D asset generation"}]},
+      {"pick": "muse wonder[high-xhigh]", "why": "Muse Code builds three.js scenes; for mesh files see asset-3d"}]},
+    {"id": "image", "label": "Images: icons, sprites, banners, UI art", "confidence": "medium",
+     "note": "Subscription tools only. Grok Build documents /imagine for its TUI, not for grok -p.", "picks": [
+      {"pick": "agy neon[low-medium]", "why": "built-in image-generator subagent on Nano Banana 3: transparent PNG, hex colours, fonts; AA text-to-image #5, above GPT Image 2; users ship game art with it"},
+      {"pick": "codex terra[low-medium]", "why": "built-in $imagegen skill on gpt-image-2 (AA #7), Plus and up; image turns use limits 3-5x faster"},
+      {"pick": "muse spark[low-medium]", "why": "built-in Muse Image on every Muse Code plan; AA #18"}]},
+    {"id": "image-edit", "label": "Image edits: cutouts, restyles, variants", "confidence": "medium", "picks": [
+      {"pick": "agy neon[low-medium]", "why": "Nano Banana 3 edits from a brief, cutouts onto transparent PNG; AA editing #5, Arena #4"},
+      {"pick": "codex terra[low-medium]", "why": "$imagegen with the source attached (codex exec -i); gpt-image-2"},
+      {"pick": "muse spark[low-medium]", "why": "Muse Image edits and iterates on an existing file"}]},
+    {"id": "asset-3d", "label": "3D asset files: GLB meshes, Blender", "confidence": "medium",
+     "note": "No benchmark tests whether the file is usable. Scenes in code are the 3d row.", "picks": [
+      {"pick": "muse spark[medium-high]", "why": "the only CLI with a built-in 3D asset tool: textured GLB, FBX or USDZ into generated_models/, every Muse Code plan"},
+      {"pick": "codex astra[high-xhigh]", "why": "users build editable Blender scenes from Codex; needs Blender installed; expect unfinished parts"},
+      {"pick": "agy neon[high-xhigh]", "why": "users model in Blender by render-and-fix and from one photo; needs Blender installed"}]},
     {"id": "visual-review", "label": "Visual review from screenshots", "review": true, "confidence": "low", "picks": [
       {"pick": "codex terra[medium-high]", "why": "OpenAI: Terra for screenshot review"},
       {"pick": "claude opus[medium-high]", "why": "Anthropic: vision-heavy work; ScreenProof: high recall, many false alarms"},

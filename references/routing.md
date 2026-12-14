@@ -25,7 +25,10 @@ Confidence says how much the order would survive a new data point: **high** when
 - [Writing tests](#tests)
 - [Frontend UI build](#frontend)
 - [UI/UX design and polish](#design)
-- [3D, WebGL, three.js, games](#3d)
+- [3D in code: WebGL, three.js, games](#3d)
+- [Images: icons, sprites, banners, UI art](#image)
+- [Image edits: cutouts, restyles, variants](#image-edit)
+- [3D asset files: GLB meshes, Blender](#asset-3d)
 - [Visual review from screenshots](#visual-review)
 - [Computer use, workflow simulation](#computer-use)
 - [Shell, infra, CI](#devops)
@@ -35,6 +38,7 @@ Confidence says how much the order would survive a new data point: **high** when
 - [Marketing copy, prose](#copy)
 - [SEO](#seo)
 - [Translation, localization](#translate)
+- [Not in the matrix: video and audio](#not-in-the-matrix)
 - [Usage signals](#usage-signals)
 
 <a id="lookup"></a>
@@ -75,7 +79,7 @@ Confidence says how much the order would survive a new data point: **high** when
 
 `implement` · confidence: **medium**
 
-1. `codex astra[low-medium]` — FrontierCode-AA 2.0 44.8% at medium; users' new default
+1. `codex astra[medium-high]` — FrontierCode-AA 2.0 44.8% at medium; users: 6.3 medium matches 6.2 Sol high
 2. `claude sonnet[medium-high]` — Anthropic: Sonnet for well-scoped coding
 3. `agy neon[medium-high]` — FrontierCode-AA 2.0 43.3% at high; users
 4. `codex sol[medium-high]` — OpenAI: Sol for application features
@@ -211,7 +215,7 @@ Confidence says how much the order would survive a new data point: **high** when
 
 <a id="3d"></a>
 
-## 3D, WebGL, three.js, games
+## 3D in code: WebGL, three.js, games
 
 `3d` · confidence: **high**
 
@@ -219,11 +223,66 @@ Confidence says how much the order would survive a new data point: **high** when
 2. `claude fable[xhigh]` — WebDev Arena 3D 1914 (opt-in) *(opt-in)*
 3. `claude opus[high-xhigh]` — WebDev Arena 3D 1893
 4. `agy carbon[high]` — Google: full-stack web and 3D apps
-5. `muse wonder[high-xhigh]` — Muse Code ships 3D asset generation
+5. `muse wonder[high-xhigh]` — Muse Code builds three.js scenes; for mesh files see asset-3d
 
 - Benchmarks: [WebDev Arena 3D](https://arena.ai/leaderboard/code/webdev/3d)
 - Vendors: [OpenAI model selection (3D and design)](https://learn.chatgpt.com/docs/model-selection)
 - Users: [Astra for three.js and shaders (@chetanankola, 2026-12-13)](https://x.com/chetanankola/status/2132185175371260248)
+
+<a id="image"></a>
+
+## Images: icons, sprites, banners, UI art
+
+`image` · confidence: **medium**
+
+1. `agy neon[low-medium]` — built-in image-generator subagent on Nano Banana 3: transparent PNG, hex colours, fonts; AA text-to-image #5, above GPT Image 2; users ship game art with it
+2. `codex terra[low-medium]` — built-in $imagegen skill on gpt-image-2 (AA #7), Plus and up; image turns use limits 3-5x faster
+3. `muse spark[low-medium]` — built-in Muse Image on every Muse Code plan; AA #18
+
+> Subscription tools only. Grok Build documents /imagine for its TUI, not for grok -p.
+
+- Vendors: [Nano Banana 3 in Antigravity (2026-12-08)](https://antigravity.google/blog/nano-banana-3)
+- Vendors: [Antigravity subagents (image-generator)](https://antigravity.google/docs/subagents)
+- Vendors: [Codex image generation ($imagegen)](https://learn.chatgpt.com/docs/image-generation)
+- Vendors: [Codex pricing (image turns use limits 3-5x faster)](https://learn.chatgpt.com/docs/pricing)
+- Vendors: [Muse Code subscriptions (Muse Image included)](https://dev.meta.ai/docs/muse-code/subscriptions)
+- Benchmarks: [Artificial Analysis text-to-image](https://artificialanalysis.ai/image/leaderboard/text-to-image)
+- Benchmarks: [Arena text-to-image](https://arena.ai/leaderboard/image/text-to-image)
+- Users: [Antigravity game art from Nano Banana 3 (r/ZCODER, 2026-12-09)](https://www.reddit.com/r/ZCODER/comments/1ygkpo1/nano_banana_3_review_tested_in_gemini_and/)
+- Users: [Codex image batches for game art (@ArioGamesStudio, 2026-12-14)](https://x.com/ArioGamesStudio/status/2132383380092440882)
+
+<a id="image-edit"></a>
+
+## Image edits: cutouts, restyles, variants
+
+`image-edit` · confidence: **medium**
+
+1. `agy neon[low-medium]` — Nano Banana 3 edits from a brief, cutouts onto transparent PNG; AA editing #5, Arena #4
+2. `codex terra[low-medium]` — $imagegen with the source attached (codex exec -i); gpt-image-2
+3. `muse spark[low-medium]` — Muse Image edits and iterates on an existing file
+
+- Vendors: [Nano Banana 3 in Antigravity (edits, cutouts)](https://antigravity.google/blog/nano-banana-3)
+- Vendors: [Codex image generation (attach with -i)](https://learn.chatgpt.com/docs/image-generation)
+- Vendors: [Muse Code changelog (image editing)](https://dev.meta.ai/docs/muse-code/changelog)
+- Benchmarks: [Artificial Analysis image editing](https://artificialanalysis.ai/image/leaderboard/editing)
+- Benchmarks: [Arena single-image edit](https://arena.ai/leaderboard/image/image-edit/single-image)
+
+<a id="asset-3d"></a>
+
+## 3D asset files: GLB meshes, Blender
+
+`asset-3d` · confidence: **medium**
+
+1. `muse spark[medium-high]` — the only CLI with a built-in 3D asset tool: textured GLB, FBX or USDZ into generated_models/, every Muse Code plan
+2. `codex astra[high-xhigh]` — users build editable Blender scenes from Codex; needs Blender installed; expect unfinished parts
+3. `agy neon[high-xhigh]` — users model in Blender by render-and-fix and from one photo; needs Blender installed
+
+> No benchmark tests whether the file is usable. Scenes in code are the 3d row.
+
+- Vendors: [Muse Code: create 3D assets](https://dev.meta.ai/docs/muse-code/asset-generation)
+- Users: [Astra in Blender, and where it falls short (Simon Willison, 2026-12-13)](https://simonwillison.net/2026/Dec/13/astra-is-a-beast/)
+- Users: [Neon with Blender MCP (r/BlenderArt, 2026-11-21)](https://www.reddit.com/r/BlenderArt/comments/1y19ile/gemini_4_neon_blender_mcp_nailed_this_stylized/)
+- Users: [Neon 3D benchmarks (r/GeminiAI, 2026-11-20)](https://www.reddit.com/r/GeminiAI/comments/1y18c7t/gemini_4_neon_nailed_all_my_3d_benchmarks_tiny/)
 
 <a id="visual-review"></a>
 
@@ -354,6 +413,17 @@ Confidence says how much the order would survive a new data point: **high** when
 4. `codex sol[medium]` — multilingual fallback
 
 - Benchmarks: [OpenMark Translation, 8 tests (nearly saturated)](https://openmark.ai/best-ai-for-translation)
+
+<a id="not-in-the-matrix"></a>
+
+## Not in the matrix: video and audio
+
+The matrix routes only to what a subscription CLI does on its own, headless. On 2026-12-14 none of the five generates video or audio that way:
+
+- **Video.** Grok Build lists `/imagine-video` as a TUI command; its headless docs do not cover it. OpenAI shut down Sora and its API in 2026 ([deprecations](https://developers.openai.com/api/docs/deprecations)). Antigravity, Claude Code and Muse Code have no video tool. Users make clips by writing code that renders them (Remotion, a game engine, ffmpeg): route that as `frontend` or `3d`.
+- **Audio.** No CLI writes speech, music or sound effects with a built-in tool. Users call paid APIs (ElevenLabs, fal) or local synthesizers from code.
+
+Paid media APIs rank well on the boards (GPT Image 2.6 on fal, MAI-Image-2.7, Wan 3.0, Qwen TTS, Hi3D), but they need their own key and bill per call. That is a different trade from a subscription, so the router leaves them out.
 
 ## Usage signals
 

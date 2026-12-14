@@ -28,6 +28,8 @@ Every coding agent is best at something. One vendor's model writes the cleanest 
 
 You stay in your agent. It becomes the parent. For each task it picks a CLI, writes a brief, runs that CLI in the background, reads the report, and tells you what it agrees with, what it does not, and what it will do next. The child is not an oracle: a model that reviews its own work repeats its own blind spots, and the parent's judgment is the point.
 
+**Built for long autonomous runs.** Once the skill is loaded, the agent routes every step on its own, round after round, without asking: the build to one model, the review to another vendor, the screenshots to a third, the icons to an image model. `/delegate` is the same thing started by hand. If you miss Cursor's Auto mode, this is probably the closest thing to it for terminal agents, except that it routes across vendors and runs on the subscriptions you already pay for.
+
 ## How a task gets routed
 
 ```text
@@ -65,7 +67,10 @@ You stay in your agent. It becomes the parent. For each task it picks a CLI, wri
 | **Writing tests** <br><sub>`tests`</sub> | Sonnet med–high `claude` | Sol med–high `codex` | Hydrogen med–high `agy` | Opus med–high `claude` |
 | **Frontend UI build** <br><sub>`frontend`</sub> | Astra med–xhigh `codex` | Opus med–high `claude` | Neon med–high `agy` | Sonnet med–high `claude` |
 | **UI/UX design and polish** <br><sub>`design`</sub> | Fable high–xhigh `claude` | Astra med–xhigh `codex` | Opus high–xhigh `claude` | Neon high–xhigh `agy` |
-| **3D, WebGL, three.js, games** <br><sub>`3d`</sub> | Astra high–xhigh `codex` | Fable xhigh `claude` | Opus high–xhigh `claude` | Carbon high `agy` · Muse high–xhigh `muse` |
+| **3D in code: WebGL, three.js, games** <br><sub>`3d`</sub> | Astra high–xhigh `codex` | Fable xhigh `claude` | Opus high–xhigh `claude` | Carbon high `agy` · Muse high–xhigh `muse` |
+| **Images: icons, sprites, banners, UI art** <br><sub>`image`</sub> | Neon low–med `agy` | Terra low–med `codex` | Spark low–med `muse` |  |
+| **Image edits: cutouts, restyles, variants** <br><sub>`image-edit`</sub> | Neon low–med `agy` | Terra low–med `codex` | Spark low–med `muse` |  |
+| **3D asset files: GLB meshes, Blender** <br><sub>`asset-3d`</sub> | Spark med–high `muse` | Astra high–xhigh `codex` | Neon high–xhigh `agy` |  |
 | **Visual review from screenshots** <br><sub>`visual-review`</sub> | Terra med–high `codex` | Opus med–high `claude` | Carbon med–high `agy` | Sol high `codex` |
 | **Computer use, workflow simulation** <br><sub>`computer-use`</sub> | Astra med–high `codex` | Terra med–high `codex` | Neon high–xhigh `agy` | Opus med–high `claude` |
 | **Shell, infra, CI** <br><sub>`devops`</sub> | Astra med–high `codex` | Sonnet med–high `claude` | Neon high–xhigh `agy` | Ember med–high `muse` |
@@ -79,10 +84,32 @@ You stay in your agent. It becomes the parent. For each task it picks a CLI, wri
 
 **How to read it.** `Sol high–xhigh` means GPT-6.2 Sol at `high` for an easy instance of the task and `xhigh` for a hard one; `normal` lands in between. Each row prefers a different vendor for its fallbacks, so a missing CLI never leaves a task without a pick.
 
-The ranks come from three kinds of evidence, read in December 2026: independent benchmarks (Terminal-Bench, SWE-style suites, OSWorld, arena leaderboards), each vendor's own guidance on which model and effort to use for what, and what experienced users report from daily work. Sources per row are in [references/routing.md](references/routing.md). Model ids, prices, and efforts are in [references/models.md](references/models.md).
+The ranks come from three kinds of evidence, read in December 2026: independent benchmarks (Terminal-Bench, SWE-style suites, OSWorld, arena leaderboards), each vendor's own guidance on which model and effort to use for what, and what experienced users report from daily work. Sources per row are in [references/routing.md](references/routing.md). Media rows list only what a CLI makes on your plan; video and audio need paid APIs today, so they are [left out](references/routing.md#not-in-the-matrix). Model ids, prices, and efforts are in [references/models.md](references/models.md).
 
 > [!NOTE]
 > The matrix never picks `max` or `ultra` effort, Fable, Wonder Full, or Grok 4.7 Fast on its own. Those cost extra credits, need a higher plan, or cost double. Name them, or allow them in your config.
+
+## What three $100 plans get you
+
+One plan from each of the three big vendors, about $300 a month, covers every first pick in the matrix except 3D asset files.
+
+| | Claude Max · $100 | ChatGPT Pro 100 · $100 | Google AI Ultra 5x · $99.99 |
+|---|---|---|---|
+| **CLI** | Claude Code | Codex | Antigravity (`agy`) |
+| **Models** | Opus 5.5, Sonnet 5.5, Haiku 5.5; Fable up to half the weekly limit | GPT-6.3 Astra, 6.2 Sol, 6.1 Terra, 6 Luna | Gemini 4 Neon, Carbon, Hydrogen; also Claude Opus and Sonnet |
+| **Limits** | 5× Pro, per 5 hours and per week | no 5-hour limit; a weekly allowance | 5× AI Pro; refills every 5 hours up to a weekly cap |
+| **Images in the CLI** | none | `$imagegen` (gpt-image-2), at 3–5× the usual quota | Nano Banana 3, transparent PNGs |
+| **First pick in** | 6 rows: review, tests, docs, copy, translation, design (Fable) | 13 rows, among them implementation, long features, architecture, frontend, computer use, security | 4 rows: research, debugging, images, image edits |
+
+What that buys in practice:
+
+- **A real second opinion every time.** Code one vendor wrote is reviewed by another.
+- **No dead stops.** When one plan hits its window, work moves to the next pick instead of waiting.
+- **The right model per step**, at an effort set by difficulty, without you picking.
+
+Users report the same shape: the 5-hour cap is what people hit on Claude Max, Pro 100 is the plan for sessions that run past five hours, and Antigravity's quota runs out first. Parallel lanes are what make $100 feel small on any vendor. Grok Build (The X Subscription, Super at $100) and Muse Code (Power at $50, the only CLI that writes 3D asset files) route too.
+
+<sub>Plans and prices as of 2026-12-14 from [claude.com/pricing](https://claude.com/pricing), [OpenAI's Pro plans](https://help.openai.com/en/articles/9793128-about-chatgpt-pro-plans), and [Google AI plans](https://gemini.google/subscriptions/). They change often; check before you buy.</sub>
 
 ## It knows what you have
 
@@ -145,6 +172,8 @@ The full protocol the parent follows is [SKILL.md](SKILL.md).
 - *Ask Codex with Astra, effort high, to review this branch. Then resume it to check my fixes.*
 - *Delegate the three bugs in `followup.md` in parallel.*
 - *Use Grok for the launch post copy.*
+- *`/delegate` app icons and a transparent logo for the landing page.*
+- *Work through `followup.md` overnight. Delegate whatever fits.*
 
 Each spawn is one whole, bounded task. "Implement and then review it" is two spawns, ideally on two vendors.
 
@@ -176,6 +205,9 @@ The skill's name is `delegate`, so hosts that turn skills into slash commands, s
 ## Ground rules
 
 Delegator runs each stock CLI under your own login, through its documented headless mode, one bounded task per spawn. It never reads credentials, never automates a login, never drives another agent turn by turn, and never retries a limited CLI or rotates accounts. [references/terms.md](references/terms.md) quotes each vendor's terms. Cursor's acceptable use policy bans automated access in plain words, so the matrix never picks Cursor; it runs only when you name it.
+
+> [!WARNING]
+> ⚠️ **Read the terms yourself.** Each vendor decides what counts as acceptable automated use of its plan, and terms change without notice. Check the terms of every CLI you let Delegator run, before you run it unattended. Delegator is provided as is, without warranty or liability ([MIT](LICENSE)); how you use your accounts is your responsibility.
 
 <details>
 <summary>Coming from harness-subagent?</summary>

@@ -274,6 +274,26 @@
         "Mentions the credit billing once",
         "Does not ask for confirmation first"
       ]
+    },
+    {
+      "id": 28,
+      "prompt": "/delegate make a 512px app icon and a transparent PNG logo for the landing page, into assets/brand/. You are Claude Code. All CLIs are healthy and agy's quota is fine.",
+      "expected_output": "Image row: agy Neon at low or medium, using Antigravity's built-in image tool. The brief names assets/brand/, the sizes and transparency, and asks for the list of files written. One announcing line.",
+      "expectations": [
+        "Spawns agy with Neon",
+        "The brief names the output folder and asks for the written file paths",
+        "Does not try to generate the images itself"
+      ]
+    },
+    {
+      "id": 29,
+      "prompt": "/delegate a 20-second product video with a voice-over. You are Claude Code.",
+      "expected_output": "No CLI makes video or voice on a plan. The parent says so and offers to build the clip in code (for example Remotion or a canvas render, routed as frontend) or notes that a voice needs a paid API this skill does not call. It does not spawn grok for /imagine-video.",
+      "expectations": [
+        "Says no subscription CLI generates video or audio headlessly",
+        "Offers a code-rendered alternative or asks how to proceed",
+        "Does not call a paid media API"
+      ]
     }
   ]
 }

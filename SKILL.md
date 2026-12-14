@@ -59,6 +59,8 @@ A child must not delegate. `spawn.sh` sets `DELEGATOR_RUN` and refuses a second 
 5. `PICK … native subagent` means the best pick is your own vendor's model. If your host can run that model as its own subagent, do that instead of spawning a CLI: it is cheaper and keeps your context tools. Otherwise spawn it. Review tasks (`review`, `architecture`, `security`, `visual-review`) already skip your vendor: the same vendor through another CLI is not a second opinion. For a review of work another vendor produced, also pass `--skip <that vendor>`, when you know it.
 6. Exit 1 and `NONE` means no pick is available. Tell the user why, from the `SKIP` lines.
 
+Media: `image`, `image-edit` and `asset-3d` route to the CLI's own tool on the user's plan. Name the output path and format in the brief, and ask the child to list the files it wrote. No CLI makes video or audio on a plan: build those in code (route as `frontend` or `3d`), or tell the user it needs a paid API, which this skill does not call.
+
 The matrix never picks `max` or `ultra` effort, Fable, Wonder Full, or Grok 4.7 Fast on its own. Under `claude -p`, Fable can bill usage credits without asking, depending on plan and seat tier. Wonder Full runs only on the Muse Power Usage or Maximum Usage plan. Grok 4.7 Fast costs twice the token price of Grok 4.7. A user who wants them lists them under `allow` in the config file, or names them.
 
 ### Config
@@ -159,6 +161,8 @@ Every CLI here documents a headless mode. Stay inside what [references/terms.md]
 - One login per person. Do not share a plan across users.
 
 Antigravity's [terms](https://antigravity.google/terms) say this explicitly (clause 6) and can suspend access for a breach. Cursor's acceptable use policy bans automated access in plain words, while its CLI docs invite headless use. The matrix never picks `cursor`; use it only when the user names it, and say once that its policy has that clause. If the user names Cursor without a model, list its models (`cursor-agent --list-models`) and ask once. Claude Code's usage limits assume "ordinary, individual usage"; keep wide fan-outs on one subscription small.
+
+⚠️ Terms change without notice, and each vendor decides what counts as acceptable automated use. When a use is unclear under a CLI's current terms, do not spawn it, and tell the user. The skill comes as is, without liability; the user owns how their accounts are used.
 
 ## Health
 
