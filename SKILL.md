@@ -24,7 +24,9 @@ metadata:
 
 You are the parent. You delegate bounded tasks to child CLIs, as often as the work needs: one spawn, review rounds that resume the same child, or parallel lanes. Each spawn does one whole task and returns a report. You judge every report. The child is not an oracle.
 
-A CLI, model, or effort the user named wins, for the first spawn and every retry. [Route](#route) fills only what is missing. No personas.
+This skill is built for long autonomous sessions. Once it is loaded, you route every step worth delegating yourself, without asking: an implementation, a review round, a visual check, a research question. `/delegate <task>` is the same thing started by hand. Keep work in your own context when it is small or needs your conversation's context more than another model's strengths.
+
+A CLI, model, or effort the user named wins, for the first spawn and every retry. A standing instruction counts too, such as "use Grok for all copy" in the user's rules. [Route](#route) fills only what is missing. No personas.
 
 ## Delegate
 
@@ -51,10 +53,10 @@ A child must not delegate. `spawn.sh` sets `DELEGATOR_RUN` and refuses a second 
 `scripts/route.py` holds the default decision: a ranked matrix of CLI, model, and effort range per task ([scripts/routing.json](scripts/routing.json), evidence in [references/routing.md](references/routing.md)), filtered by what this machine can run right now.
 
 1. Choose the task id that fits the step you delegate (`scripts/route.py tasks` lists them) and a difficulty: `easy`, `normal`, or `hard`. Difficulty moves the effort inside the pick's range.
-2. Run `python scripts/route.py pick <task> --difficulty <d> --self <your vendor>`. Your vendor is the maker of the model you run on (`anthropic`, `openai`, `google`, `xai`, `meta`); leave `--self` out if you do not know it. If the user named only a CLI, add `--cli <cli>`. Each run reads the last scan of the CLIs, which is refreshed every 24 hours (`--refresh` forces a rescan, for example after a login or plan change).
+2. Run `python scripts/route.py pick <task> --difficulty <d> --self <your vendor>`. Your vendor is the maker of the model you run on (`anthropic`, `openai`, `google`, `xai`, `meta`); leave `--self` out if you do not know it. If the user named only a CLI, add `--cli <cli>`; when the row ranks none of that CLI's models, the route gives its everyday model. Each run reads the last scan of the CLIs, which is refreshed every 24 hours (`--refresh` forces a rescan, for example after a login or plan change).
 3. Apply what the user named on top: a named model replaces the pick's model, a named effort replaces its effort. If the model does not accept that effort (the Efforts column in [references/models.md](references/models.md)), stop and tell the user which efforts it accepts. A model the user named is not checked against the scan; `spawn.sh` and the CLI report problems with it.
-4. Read the output. `PICK` is the choice, `ARGS` are its `spawn.sh` flags, `SAY` is the line to say, `NEXT` are the fallbacks in order, and `SKIP` says why a higher pick is out. Mention a skipped higher pick in your one line when the reason is a usage limit: `Neon is cooling off until 14:05; spawning Sol high for the review.`
-5. `PICK … native subagent` means the best pick is your own vendor's model. If your host can run that model as its own subagent, do that instead of spawning a CLI: it is cheaper and keeps your context tools. Otherwise spawn it. Review tasks (`review`, `architecture`, `security`, `visual-review`) already skip your vendor: the same vendor through another CLI is not a second opinion. For a review of work another vendor produced, also skip that vendor by passing its name to `--self` instead, when you know it.
+4. Read the output. `PICK` is the choice, `ARGS` are its `spawn.sh` flags, `SAY` is the line to say, `NEXT` are the fallbacks in order, and `SKIP` says why a higher pick is out. Mention a skipped higher pick in your one line when the reason is a usage limit or low quota: `Neon is cooling off until 14:05; spawning Sol high for the review.`
+5. `PICK … native subagent` means the best pick is your own vendor's model. If your host can run that model as its own subagent, do that instead of spawning a CLI: it is cheaper and keeps your context tools. Otherwise spawn it. Review tasks (`review`, `architecture`, `security`, `visual-review`) already skip your vendor: the same vendor through another CLI is not a second opinion. For a review of work another vendor produced, also pass `--skip <that vendor>`, when you know it.
 6. Exit 1 and `NONE` means no pick is available. Tell the user why, from the `SKIP` lines.
 
 The matrix never picks `max` or `ultra` effort, Fable, Wonder Full, or Grok 4.7 Fast on its own. Under `claude -p`, Fable can bill usage credits without asking, depending on plan and seat tier. Wonder Full runs only on the Muse Power Usage or Maximum Usage plan. Grok 4.7 Fast costs twice the token price of Grok 4.7. A user who wants them lists them under `allow` in the config file, or names them.
@@ -71,7 +73,7 @@ Optional. `python scripts/route.py init` scans the CLIs and writes a starter `co
 }
 ```
 
-`use: false` takes a CLI out of every route. `allow` opts in models and efforts the matrix skips. `routes` replaces the ranked picks of a task, in the same notation as `routing.json`: `<cli> <model>[<effort for easy>-<effort for hard>]`. `plan` is informational; the scan fills it from the CLI's own login command where the CLI states it (`claude auth status`, `codex login status`, `grok models`).
+`near_limit` (default `0.10`) is the remaining-quota fraction below which a CLI that reports its quota is skipped; today only agy documents such a query (`agy usage --json`), and the route reads it before it picks agy. `use: false` takes a CLI out of every route. `allow` opts in models and efforts the matrix skips. `routes` replaces the ranked picks of a task, in the same notation as `routing.json`: `<cli> <model>[<effort for easy>-<effort for hard>]`. `plan` is informational; the scan fills it from the CLI's own login command where the CLI states it (`claude auth status`, `codex login status`, `grok models`).
 
 ## Loops and lanes
 

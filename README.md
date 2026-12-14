@@ -54,27 +54,27 @@ You stay in your agent. It becomes the parent. For each task it picks a CLI, wri
 <!-- matrix:start -->
 | Task | 1st | 2nd | 3rd | Also good |
 |---|---|---|---|---|
-| **Lookup, extraction, summary** <br><sub>`lookup`</sub> | Luna med–high `codex` | Haiku low–med `claude` | Hydrogen low–med `agy` |  |
-| **Web research, current facts** <br><sub>`research`</sub> | Neon high–xhigh `agy` | Astra med–high `codex` | Grok 4.7 high–xhigh `grok` |  |
-| **Implementation from a clear brief** <br><sub>`implement`</sub> | Sol med–high `codex` | Sonnet med–high `claude` | Neon med–high `agy` |  |
-| **Large feature, long autonomous run** <br><sub>`feature`</sub> | Sol high–xhigh `codex` | Opus high–xhigh `claude` | Neon high–xhigh `agy` |  |
-| **Debugging, root cause** <br><sub>`debug`</sub> | Sol high–xhigh `codex` | Opus high–xhigh `claude` | Neon high–xhigh `agy` |  |
-| **Code review, second opinion** <br><sub>`review`</sub> | Neon high–xhigh `agy` | Astra med–high `codex` | Opus high–xhigh `claude` |  |
-| **Architecture, heavy decisions, plans** <br><sub>`architecture`</sub> | Astra med–xhigh `codex` | Carbon med–high `agy` | Opus high–xhigh `claude` |  |
-| **Refactor or migration across files** <br><sub>`refactor`</sub> | Sol med–high `codex` | Sonnet med–high `claude` | Neon med–high `agy` |  |
-| **Writing tests** <br><sub>`tests`</sub> | Sol med–high `codex` | Sonnet med–high `claude` | Neon med–high `agy` |  |
-| **Frontend UI build** <br><sub>`frontend`</sub> | Opus med–high `claude` | Neon med–high `agy` | Sol med–high `codex` |  |
-| **UI/UX design and polish** <br><sub>`design`</sub> | Opus high–xhigh `claude` | Neon high–xhigh `agy` | Sol high `codex` |  |
-| **3D, WebGL, three.js, games** <br><sub>`3d`</sub> | Neon high–xhigh `agy` | Sol high–xhigh `codex` | Opus high–xhigh `claude` |  |
-| **Visual review from screenshots** <br><sub>`visual-review`</sub> | Sol med–high `codex` | Neon med–high `agy` | Opus med–high `claude` |  |
-| **Computer use, workflow simulation** <br><sub>`computer-use`</sub> | Sol med–high `codex` | Terra low–med `codex` | Opus med–high `claude` |  |
-| **Shell, infra, CI** <br><sub>`devops`</sub> | Sol med–high `codex` | Sonnet med–high `claude` | Spark med–high `muse` |  |
-| **Security audit** <br><sub>`security`</sub> | Carbon high `agy` | Astra high–xhigh `codex` | Opus high–xhigh `claude` |  |
-| **Data analysis, SQL, math** <br><sub>`data`</sub> | Sol med–high `codex` | Neon med–high `agy` | Sonnet med–high `claude` |  |
-| **Docs, READMEs** <br><sub>`docs`</sub> | Sonnet med–high `claude` | Grok 4.7 med–high `grok` | Terra med `codex` |  |
-| **Marketing copy, prose** <br><sub>`copy`</sub> | Grok 4.7 med–high `grok` | Opus med–high `claude` | Neon med `agy` |  |
-| **SEO** <br><sub>`seo`</sub> | Neon med–high `agy` | Grok 4.7 med–high `grok` | Sol med `codex` |  |
-| **Translation, localization** <br><sub>`translate`</sub> | Neon med `agy` | Sonnet med `claude` | Sol med `codex` |  |
+| **Lookup, extraction, summary** <br><sub>`lookup`</sub> | Luna low–med `codex` | Haiku low–med `claude` | Hydrogen low–med `agy` | Ember low–med `muse` |
+| **Web research, current facts** <br><sub>`research`</sub> | Neon high–xhigh `agy` | Astra med–high `codex` | Fable high–xhigh `claude` | Opus med–high `claude` · Grok 4.7 med–high `grok` |
+| **Implementation from a clear brief** <br><sub>`implement`</sub> | Astra med–high `codex` | Sonnet med–high `claude` | Neon med–high `agy` | Sol med–high `codex` |
+| **Large feature, long autonomous run** <br><sub>`feature`</sub> | Astra high–xhigh `codex` | Neon high–xhigh `agy` | Opus high–xhigh `claude` | Fable high–xhigh `claude` · Grok 4.7 high–xhigh `grok` |
+| **Debugging, root cause** <br><sub>`debug`</sub> | Neon high–xhigh `agy` | Opus high–xhigh `claude` | Astra med–high `codex` | Fable high–xhigh `claude` · Muse high–xhigh `muse` |
+| **Code review, second opinion** <br><sub>`review`</sub> | Opus high–xhigh `claude` | Astra med–high `codex` | Neon high–xhigh `agy` | Fable med–high `claude` · Sol high `codex` |
+| **Architecture, heavy decisions, plans** <br><sub>`architecture`</sub> | Astra high–xhigh `codex` | Neon high–xhigh `agy` | Opus high–xhigh `claude` | Fable high–xhigh `claude` · Carbon high `agy` |
+| **Refactor or migration across files** <br><sub>`refactor`</sub> | Astra med–xhigh `codex` | Sonnet high–xhigh `claude` | Neon high–xhigh `agy` | Fable high `claude` |
+| **Writing tests** <br><sub>`tests`</sub> | Sonnet med–high `claude` | Sol med–high `codex` | Hydrogen med–high `agy` | Opus med–high `claude` |
+| **Frontend UI build** <br><sub>`frontend`</sub> | Astra med–xhigh `codex` | Opus med–high `claude` | Neon med–high `agy` | Sonnet med–high `claude` |
+| **UI/UX design and polish** <br><sub>`design`</sub> | Fable high–xhigh `claude` | Astra med–xhigh `codex` | Opus high–xhigh `claude` | Neon high–xhigh `agy` |
+| **3D, WebGL, three.js, games** <br><sub>`3d`</sub> | Astra high–xhigh `codex` | Fable xhigh `claude` | Opus high–xhigh `claude` | Carbon high `agy` · Muse high–xhigh `muse` |
+| **Visual review from screenshots** <br><sub>`visual-review`</sub> | Terra med–high `codex` | Opus med–high `claude` | Carbon med–high `agy` | Sol high `codex` |
+| **Computer use, workflow simulation** <br><sub>`computer-use`</sub> | Astra med–high `codex` | Terra med–high `codex` | Neon high–xhigh `agy` | Opus med–high `claude` |
+| **Shell, infra, CI** <br><sub>`devops`</sub> | Astra med–high `codex` | Sonnet med–high `claude` | Neon high–xhigh `agy` | Ember med–high `muse` |
+| **Security audit** <br><sub>`security`</sub> | Astra high–xhigh `codex` | Carbon high `agy` | Grok 4.7 high–xhigh `grok` | Opus high–xhigh `claude` |
+| **Data analysis, SQL, math** <br><sub>`data`</sub> | Astra high–xhigh `codex` | Fable high–xhigh `claude` | Neon high–xhigh `agy` | Opus high `claude` · Grok 4.7 high–xhigh `grok` |
+| **Docs, READMEs** <br><sub>`docs`</sub> | Sonnet med–high `claude` | Terra med–high `codex` | Grok 4.7 med–high `grok` | Luna high `codex` |
+| **Marketing copy, prose** <br><sub>`copy`</sub> | Sonnet med–high `claude` | Terra med–high `codex` | Fable high `claude` | Grok 4.7 med–high `grok` |
+| **SEO** <br><sub>`seo`</sub> | Astra med–high `codex` | Neon med–high `agy` | Opus med–high `claude` | Grok 4.7 med–high `grok` |
+| **Translation, localization** <br><sub>`translate`</sub> | Opus med–high `claude` | Neon med–high `agy` | Sonnet med `claude` | Sol med `codex` |
 <!-- matrix:end -->
 
 **How to read it.** `Sol high–xhigh` means GPT-6.2 Sol at `high` for an easy instance of the task and `xhigh` for a hard one; `normal` lands in between. Each row prefers a different vendor for its fallbacks, so a missing CLI never leaves a task without a pick.

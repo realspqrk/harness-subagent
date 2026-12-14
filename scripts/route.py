@@ -62,6 +62,7 @@ def parse_pick(text):
 
 def load_routing(path=None):
     data = json.loads(Path(path or ROUTING).read_text(encoding="utf-8"))
+    data["cli_defaults_parsed"] = {cli: parse_pick(text) for cli, text in (data.get("cli_defaults") or {}).items()}
     tasks = {}
     for task in data["tasks"]:
         task["parsed"] = [dict(parse_pick(p["pick"]), why=p.get("why", "")) for p in task["picks"]]
@@ -200,7 +201,7 @@ def in_catalog(model, catalog):
     return any(item == model or item.startswith(model + "-") for item in catalog)
 
 
-def skip_reason(pick, effort, scan, config, allow):
+def skip_reason(pick, effort, scan, config, allow, usage=None):
     cli, model = pick["cli"], pick["model"]
     row = scan["clis"].get(cli) or {"state": "missing"}
     if row["state"] != "ok":
@@ -217,6 +218,65 @@ def skip_reason(pick, effort, scan, config, allow):
     cool = cli_cooloff(cli)
     if cool:
         return "%s is cooling off until %s after a usage limit on %s" % (cli, cool.get("reset_at", "?"), cool.get("model", "?"))
+    low = near_limit(cli, model, config, usage or quota)
+    if low:
+        return low
+    return None
+
+
+# --- remaining quota, only where the CLI documents a non-interactive query ---
+
+USAGE_TTL = 600
+
+
+def quota(cli):
+    """Buckets [{group, window, remaining, reset}] or None. Only agy documents one (`agy usage --json`,
+    agy 1.5.22+; not with a Gemini API key). Other CLIs: the cool-off after a real limit is the signal."""
+    if cli != "agy":
+        return None
+    cache = runs.state_dir() / "agy-usage.json"
+    try:
+        data = json.loads(cache.read_text(encoding="utf-8"))
+        if time.time() - float(data["epoch"]) < USAGE_TTL:
+            return data["buckets"]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    binary = reg.shutil.which("agy")
+    if not binary:
+        return None
+    code, out, _ = reg.run_checked([binary, "usage", "--json"], 30)
+    buckets = parse_agy_usage(out) if code == 0 else None
+    if buckets is not None:
+        runs.write_json(cache, {"epoch": time.time(), "buckets": buckets})
+    return buckets
+
+
+def parse_agy_usage(text):
+    try:
+        groups = json.loads(text)["command"]["data"]["groups"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    out = []
+    for group in groups if isinstance(groups, list) else []:
+        for bucket in group.get("buckets") or []:
+            if isinstance(bucket.get("remaining_fraction"), (int, float)):
+                out.append({"group": group.get("name", ""), "models": group.get("description", ""),
+                            "window": bucket.get("window", "?"), "remaining": float(bucket["remaining_fraction"]),
+                            "reset": bucket.get("reset_time") or ""})
+    return out
+
+
+def near_limit(cli, model, config, source):
+    buckets = source(cli)
+    if not buckets:
+        return None
+    threshold = float(config.get("near_limit", 0.10))
+    gemini = model.startswith("gemini")
+    mine = [b for b in buckets if b["group"].casefold().startswith("gemini") == gemini]
+    worst = min(mine, key=lambda b: b["remaining"], default=None)
+    if worst and worst["remaining"] < threshold:
+        return "%s %s quota at %d%% (%s window, resets %s)" % (
+            cli, worst["group"], round(worst["remaining"] * 100), worst["window"], worst["reset"] or "?")
     return None
 
 
@@ -233,19 +293,22 @@ def cli_cooloff(cli):
     return latest
 
 
-def picks_for(task, config, cli_filter):
+def picks_for(task, config, cli_filter, defaults):
     override = (config.get("routes") or {}).get(task["id"])
     picks = [dict(parse_pick(p), why="config.json") for p in override] if override else task["parsed"]
     if cli_filter:
         picks = [p for p in picks if p["cli"] == cli_filter]
+        if not picks and cli_filter in defaults:
+            # The user named the CLI; the row ranks none of its models: its everyday model.
+            picks = [dict(defaults[cli_filter], why="%s's everyday model; this row ranks none of its models" % cli_filter)]
         if not picks:
             fail("no %s pick for %s; name a model, or add one under \"routes\" in config.json" % (cli_filter, task["id"]))
     return picks
 
 
 def pick(task_id, difficulty="normal", self_vendor=None, cli_filter=None, scan=None, config=None, routing=None,
-         skip=()):
-    _, tasks = routing or load_routing()
+         skip=(), usage=None):
+    data, tasks = routing or load_routing()
     if task_id not in tasks:
         fail("unknown task %r. Tasks: %s" % (task_id, ", ".join(tasks)))
     task = tasks[task_id]
@@ -254,7 +317,8 @@ def pick(task_id, difficulty="normal", self_vendor=None, cli_filter=None, scan=N
     allow = allowed(config)
     self_vendor = vendor_name(self_vendor)
     chosen, skipped = [], []
-    for rank, p in enumerate(picks_for(task, config, cli_filter), 1):
+    skip = {s for item in skip for s in ([VENDORS[item]] if item in VENDORS else [item])}
+    for rank, p in enumerate(picks_for(task, config, cli_filter, data.get("cli_defaults_parsed") or {}), 1):
         effort = choose_effort(p["cli"], p["model"], p["lo"], p["hi"], difficulty, allow)
         vendor = vendor_of(p["cli"], p["model"])
         option = {"rank": rank, "cli": p["cli"], "model": p["model"], "effort": effort, "vendor": vendor,
@@ -262,7 +326,7 @@ def pick(task_id, difficulty="normal", self_vendor=None, cli_filter=None, scan=N
         if task.get("review") and option["native"]:
             skipped.append(dict(option, reason="same vendor as you; a review needs another vendor"))
             continue
-        reason = "skipped for this session (--skip)" if p["cli"] in skip else skip_reason(p, effort, scan, config, allow)
+        reason = "skipped for this session (--skip)" if p["cli"] in skip else skip_reason(p, effort, scan, config, allow, usage)
         if reason:
             skipped.append(dict(option, reason=reason))
         else:
@@ -349,7 +413,7 @@ def main():
     p.add_argument("--self", dest="self_vendor", help="your own vendor or CLI (anthropic, openai, google, xai, meta)")
     p.add_argument("--cli", help="only picks on this CLI (the user named it)")
     p.add_argument("--skip", action="append", default=[], metavar="CLI",
-                   help="leave this CLI out, e.g. after a limit with no reset time (repeatable)")
+                   help="leave this CLI or vendor out: the author of work under review, or a CLI that hit a limit with no reset time (repeatable)")
     p.add_argument("--refresh", action="store_true", help="rescan CLIs first")
     p.add_argument("--json", action="store_true")
     sub.add_parser("tasks", help="task ids and their ranked picks")

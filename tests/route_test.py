@@ -22,6 +22,7 @@ import runs  # noqa: E402
 
 ROUTING = {
     "updated": "2026-12-14",
+    "cli_defaults": {"muse": "muse spark[medium-high]"},
     "tasks": [
         {"id": "debug", "label": "Debugging", "picks": [
             {"pick": "codex sol[high-xhigh]", "why": "a"},
@@ -55,6 +56,7 @@ class Route(unittest.TestCase):
     def run_pick(self, task="debug", **kw):
         kw.setdefault("scan", scan())
         kw.setdefault("config", {})
+        kw.setdefault("usage", lambda cli: None)  # never query the real agy
         return route.pick(task, routing=self.routing, **kw)
 
     def test_rank_one_and_difficulty_moves_effort(self):
@@ -91,11 +93,31 @@ class Route(unittest.TestCase):
         allowed = self.run_pick(config={"routes": {"debug": ["claude fable[high]"]}, "allow": ["fable"]})
         self.assertEqual(allowed["pick"]["model"], "claude-fable-5-2")
 
+    def test_agy_quota_near_limit_moves_on(self):
+        sample = json.dumps({"command": {"data": {"groups": [
+            {"name": "Gemini Models", "buckets": [
+                {"window": "weekly", "remaining_fraction": 0.6, "reset_time": "2026-12-21T07:57:13Z"},
+                {"window": "5h", "remaining_fraction": 0.04, "reset_time": "2026-12-14T11:52:19Z"}]},
+            {"name": "Claude and GPT models", "buckets": [{"window": "5h", "remaining_fraction": 1}]}]}}})
+        buckets = route.parse_agy_usage(sample)
+        cfg = {"clis": {"codex": {"use": False}}}
+        result = self.run_pick(config=cfg, usage=lambda cli: buckets if cli == "agy" else None)
+        self.assertEqual(result["pick"]["cli"], "claude")
+        self.assertIn("quota at 4% (5h window", result["skipped"][1]["reason"])
+        cfg["near_limit"] = 0.02
+        self.assertEqual(self.run_pick(config=cfg, usage=lambda cli: buckets)["pick"]["cli"], "agy")
+
     def test_self_vendor_native_and_review_skip(self):
         self.assertTrue(self.run_pick(self_vendor="openai")["pick"]["native"])
         review = self.run_pick("review", self_vendor="claude")
         self.assertEqual(review["pick"]["cli"], "codex")
         self.assertIn("another vendor", review["skipped"][0]["reason"])
+
+    def test_named_cli_and_author_vendor(self):
+        muse = self.run_pick(cli_filter="muse")["pick"]
+        self.assertEqual((muse["model"], muse["effort"]), ("muse-spark-1.3", "medium"))
+        # Reviewing OpenAI's work from Claude: skip both vendors.
+        self.assertIsNone(self.run_pick("review", self_vendor="anthropic", skip=("openai",))["pick"])
 
     def test_max_needs_allow(self):
         cfg = {"routes": {"debug": ["claude opus[high-max]"]}}
