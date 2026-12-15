@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/logo.svg" width="104" alt="Delegator logo: a parent node hands work to a child node, and the result comes back">
+<img src="assets/logo.svg" width="104" alt="Delegator logo: a grinning gator, as in dele-gator">
 
 # Delegator
 
