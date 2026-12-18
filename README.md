@@ -33,18 +33,18 @@ You stay in your agent. It becomes the parent. For each task it picks a CLI, wri
 ## What's new in 0.10
 
 - **Gemini Helium.** Google's new fast model (18 Dec 2026) succeeds Hydrogen at the same price and is now the `agy` pick for lookups and tests.
-- **X gets its own row.** `social` sends posts, threads, trends and breaking news to Grok, the only CLI that reads X directly (checked in a headless run). Research keeps Grok for the same reason.
-- **"Can every agent work in this repo?"** `health.sh --project . --live` checks each CLI for login (logged out vs. merely slow), billing blocks, quota and cool-offs, trust for that exact folder, and which rule files it will actually read. It then runs a tiny canary through each one. It exits non-zero when a CLI the router would pick is blocked.
+- **X gets its own row.** `social` sends posts, threads, trends and breaking news to Grok, the only CLI with X search tools. A headless run on 18 Dec 2026 called them; xAI documents them for its API, not for `grok -p`, and some accounts get web search only, so the brief asks the child to name the tools it used. Research keeps Grok for the same reason.
+- **"Can every agent work in this repo?"** `health.sh --project . --live` checks each CLI for login (a timeout is inconclusive, not logged out), billing blocks, quota and cool-offs, trust for that exact folder, and which rule files it should read. It then runs one short read-only canary through each usable CLI, which also shows whether Muse trusts the folder and whether each CLI loaded the project rules. It exits non-zero when a CLI the router would pick is blocked or unproven.
 - **Backtested on 1,476 real runs.** Fixes for what actually went wrong:
   - A cancelled spawn records its end, and `runs.py gc` closes orphans.
   - A Grok "402" that is really an expired login now says to log in again.
   - Provider safety refusals get their own class.
   - A finished run directory is never reused.
   - Queued spawns see a new cool-off at once.
-  - The read-only and citation warnings stop crying wolf.
+  - The read-only warning ignores the skill's own hand-off files, and the citation warning ignores paths inside links to other repos.
 - **Loop discipline.** Fan-outs run in waves with a quota check between them. Review loops get a severity floor and stop at round 5 with the trend. Numbered "Done when" checks are answered one by one.
-- **Matrix refresh.** Five research lanes: benchmarks, vendor docs, users on X, architecture trends, and popular repos. Astra now leads design, and Grok leaves long features, because headless Grok can't run tests. Evidence is in [references/routing.md](references/routing.md).
-- **Context sharing between agents.** The brief is the portable unit: the task, the files, `AGENTS.md` and skills, never another agent's transcript. That is the same line the [Interoperable Context](https://interoperable-context.org/letter) letter draws.
+- **Matrix refresh.** Five research lanes: benchmarks, vendor docs, users on X, architecture trends, and popular repos. Astra now leads design. Grok leaves long features: headless Grok stops at the first command that needs approval, so it cannot run the tests that prove a feature. Evidence is in [references/routing.md](references/routing.md).
+- **Context sharing between agents.** The brief is the portable unit: the task, the files, `AGENTS.md` and skills, never another agent's transcript. The [Interoperable Context](https://interoperable-context.org/letter) letter (7 Dec 2026, no spec yet) also leaves chat history and memories out of what it calls portable.
 
 ## How a task gets routed
 
@@ -183,11 +183,11 @@ One spawn is rarely the whole job. Delegator is built for sessions that delegate
     └──── round 2: resume the same child ◀────┘   fixes to verify, new findings
 ```
 
-- **Rounds.** A follow-up on the same work resumes the same child, with the same model and effort, and a brief that lists what was fixed and which findings were rejected and why. Review loops run until the verdict is "fully done".
+- **Rounds.** A follow-up on the same work resumes the same child, with the same model and effort, and a brief that lists what was fixed and which findings were rejected and why. Review loops run until the verdict is "fully done". From round 3 only findings above the severity floor block, and at round 5 the parent stops and reports the trend.
 - **Lanes.** Independent tasks run side by side, each on the CLI the matrix picks. Spawns of one CLI share one plan; `DELEGATOR_MAX_AGY=3` caps how many run at once.
-- **Limits.** When a child hits a usage limit with a reset within 24 hours, the run waits and resumes the same session once. The CLI then cools off locally until its reset, so nothing burns quota hitting the same wall, and new work routes to the next pick.
+- **Limits.** When a child hits a usage limit with a reset within 24 hours (not a billing block) and has a saved session, the run waits and resumes that session once. The CLI then cools off locally until its reset, so nothing burns quota hitting the same wall, and new work routes to the next pick.
 - **Failure classes.** Every run writes `status.json`: a permission stop, a login problem, a limit, or a timeout is not a weak answer, and the parent fixes the cause instead of raising effort.
-- **Ledger.** One line per run in a local `runs.jsonl`. `scripts/runs.py stats` shows failures, durations and tokens per model; `scripts/runs.py loops` shows rounds per loop. Nothing is sent anywhere.
+- **Ledger.** One line per run in a local `runs.jsonl`. `scripts/runs.py stats` shows failures, durations and tokens per model; `scripts/runs.py loops` shows rounds per loop; `scripts/runs.py gc` closes runs whose process is gone. Nothing is sent anywhere.
 
 The full protocol the parent follows is [SKILL.md](SKILL.md).
 
@@ -225,7 +225,7 @@ The skill's name is `delegate`, so hosts that turn skills into slash commands, s
 - Python 3.
 - Windows: Git Bash. The parent runs `scripts/spawn.sh` through it; [SKILL.md](SKILL.md) has the invocation.
 
-`scripts/health.sh` prints one row per CLI (version, login), and `scripts/health.sh --update` runs each CLI's own updater. `scripts/health.sh --project <repo>` asks whether each CLI works as a delegation target in that repo: login (a timeout counts as unknown, not logged out), billing, quota and cool-offs, trust for that folder, which rule files each CLI will read, leftover hand-off files, and the pick the route would make. It exits 1 when a CLI the route would pick is blocked. Add `--live` for one small read-only test run per CLI. CI runs the tests on Linux, macOS, and Windows with stub CLIs; no vendor login is used.
+`scripts/health.sh` prints one row per CLI (name, version, login, update), and `scripts/health.sh --update` runs each CLI's own updater (Muse's launcher updates itself). `scripts/health.sh --project <repo>` checks whether each CLI can take delegated work in that repo right now: login (a timeout counts as unknown, not logged out), billing, quota and cool-offs, trust for that exact folder (Grok through `grok inspect`, Muse through `--live`; Codex trust stays unknown), which rule files each CLI should read, leftover hand-off files, and the pick the route would make. It exits 1 when a CLI the route would pick is blocked, a task has no pick, or a review has no pick from another vendor, and 3 when that evidence is inconclusive. Add `--live` for one short read-only canary per usable CLI (Cursor only if you opt in). CI runs the tests on Linux, macOS, and Windows with stub CLIs; no vendor login is used.
 
 > [!TIP]
 > GitHub Copilot CLI has its own built-in `/delegate`, which sends work to a cloud agent. In Copilot, say "use Delegator" instead.

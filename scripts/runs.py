@@ -18,7 +18,6 @@ import os
 import platform
 import re
 import socket
-import subprocess
 import sys
 import time
 from contextlib import contextmanager
@@ -45,7 +44,11 @@ HINTS = {
     " for any partial result. Rephrase the brief (say what the work is for and keep it to that), or run route.py"
     " pick again with --skip <this CLI>. Never raise effort or retry unchanged.",
 }
-STALE_GRACE = 86400  # a row older than its --timeout plus this is stale even when liveness is unknown
+# When this machine cannot tell whether a run's spawn.sh lives (another host, no native pid), a row is
+# stale once it is older than its budget: --timeout (or DEFAULT_BUDGET without one), plus the longest
+# slot wait it was allowed, plus STALE_GRACE. A process known to be alive is never stale.
+DEFAULT_BUDGET = 86400
+STALE_GRACE = 3600
 
 
 def state_parent():
@@ -74,23 +77,69 @@ def state_dir():
     return base
 
 
-def merge_legacy():
-    """Copy ledger lines that an old harness-subagent install wrote after the move. Idempotent."""
+def legacy_ledger():
+    """The old harness-subagent ledger when one still exists beside this one, else None."""
     if os.environ.get("DELEGATOR_STATE") or not ledger_on():
-        return
+        return None
     legacy = state_parent() / "harness-subagent" / "runs.jsonl"
-    base = state_dir()
-    if not legacy.is_file() or base == legacy.parent:
+    if not legacy.is_file() or state_dir() == legacy.parent:
+        return None
+    return legacy
+
+
+def attempt_key(row):
+    """One spawn attempt: its run dir and start stamp (an end row carries both)."""
+    return (row.get("run"), row.get("started"))
+
+
+def closed_attempts(lines):
+    closed = set()
+    for raw in lines:
+        try:
+            row = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get("event") == "end":
+            closed.add(attempt_key(row))
+    return closed
+
+
+def _merge_legacy_locked(base):
+    """merge_legacy's work; the caller holds base/runs.lock."""
+    legacy = legacy_ledger()
+    if legacy is None:
         return
     old = [line for line in read_text(legacy).splitlines() if line.strip()]
     if not old:
         return
+    current = read_text(base / "runs.jsonl").splitlines()
+    have, closed = set(current), closed_attempts(current)
+    new = []
+    for line in old:
+        if line in have:
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            row = None
+        if isinstance(row, dict) and row.get("event") == "end":
+            if attempt_key(row) in closed:
+                continue  # gc closed this attempt before its late end arrived: one end per attempt
+            closed.add(attempt_key(row))
+        new.append(line)
+        have.add(line)
+    if new:
+        with open(base / "runs.jsonl", "a", encoding="utf-8", newline="\n") as out:
+            out.write("\n".join(new) + "\n")
+
+
+def merge_legacy():
+    """Copy ledger lines that an old harness-subagent install wrote after the move. Idempotent."""
+    if legacy_ledger() is None:
+        return
+    base = state_dir()
     with locked(base / "runs.lock"):
-        have = set(read_text(base / "runs.jsonl").splitlines())
-        new = [line for line in old if line not in have]
-        if new:
-            with open(base / "runs.jsonl", "a", encoding="utf-8", newline="\n") as out:
-                out.write("\n".join(new) + "\n")
+        _merge_legacy_locked(base)
 
 
 def ledger_on():
@@ -168,14 +217,17 @@ def write_json(path, data):
             time.sleep(0.02)
 
 
+def _append_locked(state, record):
+    with open(state / "runs.jsonl", "a", encoding="utf-8", newline="\n") as out:
+        out.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
 def append_ledger(record):
     if not ledger_on():
         return
     state = state_dir()
-    line = json.dumps(record, ensure_ascii=False) + "\n"
     with locked(state / "runs.lock"):
-        with open(state / "runs.jsonl", "a", encoding="utf-8", newline="\n") as out:
-            out.write(line)
+        _append_locked(state, record)
 
 
 def read_text(path):
@@ -271,12 +323,8 @@ URL_BEFORE = re.compile(r"[A-Za-z][\w+.-]*://\S*$")
 
 
 def tracked_files(project):
-    try:
-        out = subprocess.run(["git", "-C", str(project), "ls-files"], capture_output=True, text=True,
-                             timeout=30, encoding="utf-8", errors="replace")
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return out.stdout.splitlines() if out.returncode == 0 else None
+    result = reg.run_bounded(["git", "-C", str(project), "ls-files"], 30)
+    return result["out"].splitlines() if result["status"] == "ok" and result["code"] == 0 else None
 
 
 LINK_TO_URL = re.compile(r"[^\[\]\n]*\]\(\s*<?[A-Za-z][\w+.-]*://")
@@ -305,7 +353,8 @@ def bad_citations(report, project):
         path = Path(name) if Path(name).is_absolute() else project / name
         if not path.is_file() and re.match(r"[ab]/", name) and (project / name[2:]).is_file():
             path = project / name[2:]  # git diff prefix
-        if not path.is_file():
+        explicit = re.match(r"\.{1,2}[/\\]", name) is not None  # ./x.py names one path, not any x.py
+        if not path.is_file() and not explicit:
             # Resolve by suffix against tracked files: a bare spawn.sh:12, or a path relative to a subfolder.
             if tracked is None:
                 tracked = tracked_files(project)
@@ -314,11 +363,9 @@ def bad_citations(report, project):
                     bad.append("%s:%s (no such file)" % (name, match.group(2)))
                 continue  # A bare name outside a git repo may live anywhere.
             suffix = name.replace("\\", "/")
-            while suffix.startswith("./"):
-                suffix = suffix[2:]
             hits = [item for item in tracked if item == suffix or item.endswith("/" + suffix)]
             if len(hits) == 1:
-                path = project / hits[0]
+                path = project / hits[0]  # the index may still list a file deleted from the tree: opened below
             else:
                 if not hits and "/" in suffix:
                     bad.append("%s:%s (no such file)" % (name, match.group(2)))
@@ -327,6 +374,7 @@ def bad_citations(report, project):
             with open(path, "rb") as handle:
                 lines = sum(1 for _ in handle)
         except OSError:
+            bad.append("%s:%s (no such file)" % (name, match.group(2)))
             continue
         if first < 1 or first > last or last > lines:
             bad.append("%s:%s (file has %d lines)" % (name, match.group(2) if last == first else
@@ -334,17 +382,36 @@ def bad_citations(report, project):
     return bad
 
 
-# spawn.sh's own per-run hand-off files in the project (grok prompt copy, muse report), any version.
-HANDOFF = re.compile(r"(^|[/ ])\.(delegate|harness-subagent)-(brief|report)-[0-9a-f-]+\.md\"?$")
+# spawn.sh's own per-run hand-off files (grok prompt copy, muse report), this name or the old one:
+# always untracked, always in the project folder itself, always a full uuid.
+UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+HANDOFF_NAME = re.compile(r"\.(?:delegate|harness-subagent)-(?:brief|report)-%s\.md" % UUID)
+
+
+def handoff_line(line, prefix=""):
+    """True for a `git status --porcelain` line that is only spawn.sh's own untracked hand-off file at the
+    project root. prefix: the project's path inside the repo (git rev-parse --show-prefix), "" at the top."""
+    if not line.startswith("?? "):
+        return False
+    path = line[3:]
+    if not path.startswith(prefix):
+        return False
+    return bool(HANDOFF_NAME.fullmatch(path[len(prefix):]))
+
+
+def git_prefix(project):
+    """The project's folder relative to its repo root, with a trailing slash ("" at the root), or None."""
+    result = reg.run_bounded(["git", "-C", str(project), "rev-parse", "--show-prefix"], 30)
+    if result["status"] != "ok" or result["code"] != 0:
+        return None
+    return result["out"].strip()
 
 
 def git_status(project):
-    try:
-        out = subprocess.run(["git", "-C", str(project), "status", "--porcelain", "-uall"], capture_output=True,
-                             text=True, timeout=60, encoding="utf-8", errors="replace")
-    except (OSError, subprocess.TimeoutExpired):
+    result = reg.run_bounded(["git", "-C", str(project), "status", "--porcelain", "-uall"], 60)
+    if result["status"] != "ok" or result["code"] != 0:
         return None
-    return out.stdout if out.returncode == 0 else None
+    return result["out"]
 
 
 def append_warning(last, text):
@@ -393,6 +460,8 @@ def cmd_start(args):
         "run": str(run), "project": args.project, "os": os_name(),
         "read_only": args.read_only, "timeout_s": args.timeout,
     }
+    if args.slot_wait is not None:
+        identity["slot_wait_max_s"] = args.slot_wait  # queue time that is not run time (stale check)
     started = time.time()
     try:
         merge_legacy()
@@ -427,6 +496,26 @@ def cmd_start(args):
     return 0
 
 
+def queued_seconds(run, ended):
+    """Seconds this run queued for a concurrency slot. supervise.json has it once the supervisor
+    finished; a run cancelled before that has slot.json, which the supervisor writes as it queues."""
+    for name in ("supervise.json", "slot.json"):
+        try:
+            data = json.loads(read_text(run / name))
+        except ValueError:
+            continue
+        if not isinstance(data, dict):
+            continue
+        try:
+            if data.get("slot_wait_s") is not None:
+                return float(data["slot_wait_s"])
+            if name == "slot.json" and data.get("queued_epoch") is not None:
+                return max(0.0, ended - float(data["queued_epoch"]))  # still queued when it ended
+        except (TypeError, ValueError):
+            continue
+    return 0.0
+
+
 def cmd_finish(args):
     run = Path(args.run)
     try:
@@ -455,12 +544,14 @@ def cmd_finish(args):
     cls = {"timeout": "timeout", "slot-timeout": "slot_timeout", "cancelled": "cancelled", "resume-refused": "setup_error",
            "slot-error": "setup_error", "cooloff": "usage_limit"}.get(args.reason)
     if not cls:
-        # The CLI's own error streams first: a report that discusses rate limits is not one.
-        cls = reg.classify(capture, errors)
+        # The CLI's own error streams first: a report that discusses rate limits is not one. The error
+        # that ended the run (terminal-error.log) outranks an earlier one the CLI retried.
+        terminal = read_text(run / "terminal-error.log")
+        cls = reg.classify(capture, errors, terminal=terminal)
         if cls == "no_verdict":
             cls = reg.classify(capture, text, errors=False)
         policy = dict(reg.FAILURE_PATTERNS)["policy_refusal"]
-        if cls == "none" and args.exit != 0 and policy.search(errors):
+        if cls == "none" and args.exit != 0 and (reg.terminal_class(terminal) == "policy_refusal" or policy.search(errors)):
             cls = "policy_refusal"  # the CLI refused mid-run; a report it left is partial
     ended = time.time()
     reset_at, retryable = status.get("reset_at"), reg.RETRYABLE[cls]
@@ -486,11 +577,7 @@ def cmd_finish(args):
         except ValueError:
             pass
     started = status.get("started_epoch", ended)
-    slot_wait = 0.0
-    try:
-        slot_wait = float(json.loads(read_text(run / "supervise.json")).get("slot_wait_s") or 0)
-    except (ValueError, TypeError, AttributeError):
-        pass
+    slot_wait = queued_seconds(run, ended)
     # duration_s is the run itself; time queued for a concurrency slot is slot_wait_s.
     status.update(state="finished", failure_class=cls, retryable=retryable, reset_at=reset_at,
                   exit=args.exit, capture_status=capture, ended=now_iso(ended),
@@ -523,8 +610,9 @@ def cmd_finish(args):
     before = run / "git-status-before.txt"
     if status.get("read_only") and before.is_file():
         after = git_status(project)
+        prefix = git_prefix(project) or ""
         changed = sorted(line for line in set((after or "").splitlines()) ^ set(read_text(before).splitlines())
-                         if not HANDOFF.search(line))
+                         if not handoff_line(line, prefix))
         if after is not None and changed:
             status["project_changed"] = changed
             others = [row for row in open_runs(0) if row.get("project") == status.get("project")
@@ -641,9 +729,27 @@ def open_runs(days):
             rows.pop(row.get("run"), None)
     now = time.time()
     for row in rows.values():
-        budget = (row.get("timeout_s") or 0) + STALE_GRACE
-        row["_stale"] = pid_alive(row) is False or now - row["_epoch"] > budget
+        row["_stale"] = is_stale(row, now)
     return sorted(rows.values(), key=lambda item: item["_epoch"])
+
+
+def run_budget(row):
+    """Seconds a run may take before an unknown-liveness row counts as stale. Time queued for a slot
+    is not run time: the row's slot_wait_max_s (DELEGATOR_SLOT_WAIT under a cap) is added."""
+    def seconds(key):
+        try:
+            return max(0.0, float(row.get(key) or 0))
+        except (TypeError, ValueError):
+            return 0.0
+    return (seconds("timeout_s") or DEFAULT_BUDGET) + seconds("slot_wait_max_s") + STALE_GRACE
+
+
+def is_stale(row, now=None):
+    """Liveness wins: a live process is running, a gone one stale. Age decides only when unknown."""
+    alive = pid_alive(row)
+    if alive is not None:
+        return not alive
+    return (now or time.time()) - row["_epoch"] > run_budget(row)
 
 
 def cmd_active(args):
@@ -659,26 +765,34 @@ def cmd_active(args):
 def cmd_gc(args):
     """Close stale runs: an end row (cancelled, reason orphaned), and status.json if it still says running."""
     closed = 0
-    for row in open_runs(args.days):
-        if not row["_stale"]:
-            continue
-        record = {key: value for key, value in row.items() if not key.startswith("_")}
-        record.update(event="end", state="finished", failure_class="cancelled", retryable=False,
-                      reason="orphaned", supervise_reason="orphaned", ended=now_iso(), exit=None)
-        record.pop("started_epoch", None)
-        status_path = Path(str(row.get("run"))) / "status.json"
-        try:
-            status = json.loads(read_text(status_path))
-            if isinstance(status, dict) and status.get("state") == "running" and status.get("started") == row.get("started"):
-                status.update({key: record[key] for key in ("state", "failure_class", "retryable", "reason",
-                                                            "supervise_reason", "ended", "exit")})
-                status.pop("started_epoch", None)
-                write_json(status_path, status)
-        except (ValueError, OSError):
-            pass
-        append_ledger(record)
-        closed += 1
-        print("closed\t%s\t%s\t%s" % (row.get("started", ""), row.get("backend"), row.get("run")))
+    if not ledger_on():
+        print("0 stale run(s) closed")
+        return 0
+    state = state_dir()
+    # One lock for the whole pass: merge an old install's late ends first, then decide from the
+    # ledger as it is now, so a second collector (or a late legacy end) cannot close a run twice.
+    with locked(state / "runs.lock"):
+        _merge_legacy_locked(state)
+        for row in open_runs(args.days):
+            if not row["_stale"]:
+                continue
+            record = {key: value for key, value in row.items() if not key.startswith("_")}
+            record.update(event="end", state="finished", failure_class="cancelled", retryable=False,
+                          reason="orphaned", supervise_reason="orphaned", ended=now_iso(), exit=None)
+            record.pop("started_epoch", None)
+            status_path = Path(str(row.get("run"))) / "status.json"
+            try:
+                status = json.loads(read_text(status_path))
+                if isinstance(status, dict) and status.get("state") == "running" and status.get("started") == row.get("started"):
+                    status.update({key: record[key] for key in ("state", "failure_class", "retryable", "reason",
+                                                                "supervise_reason", "ended", "exit")})
+                    status.pop("started_epoch", None)
+                    write_json(status_path, status)
+            except (ValueError, OSError):
+                pass
+            _append_locked(state, record)
+            closed += 1
+            print("closed\t%s\t%s\t%s" % (row.get("started", ""), row.get("backend"), row.get("run")))
     print("%d stale run(s) closed" % closed)
     return 0
 
@@ -695,6 +809,7 @@ def main():
     start.add_argument("--pid", type=int)
     start.add_argument("--winpid", type=int, help="Windows pid of spawn.sh under Git Bash")
     start.add_argument("--timeout", type=int)
+    start.add_argument("--slot-wait", type=int, help="the longest this run may queue for a concurrency slot")
     start.add_argument("--limit-retry", action="store_true")
     start.add_argument("--read-only", action="store_true")
     finish = sub.add_parser("finish", help="spawn.sh only")

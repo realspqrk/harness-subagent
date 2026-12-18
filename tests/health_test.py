@@ -218,13 +218,28 @@ class Health(unittest.TestCase):
     def test_agy_quota_below_near_limit(self):
         report, _ = self.check(env={"STUB_AGY_USAGE": usage_json(0.04)})
         agy = report["clis"]["agy"]
-        self.assertEqual(agy["status"], "blocked")
-        self.assertIn("4% left", readiness.fix_for(agy["findings"]))
+        # route.py skips only the Gemini picks; agy's Claude and GPT models still route (review finding 17).
+        self.assertEqual(agy["status"], "degraded")
+        quota = self.findings(report, "agy", "quota")
+        self.assertTrue(quota and "4% left" in quota[0]["remedy"] and quota[0]["severity"] == "warn", quota)
         self.assertIn("Gemini 4%", agy["quota"])
         self.assertNotEqual(self.routed(report, "research")["pick_cli"], "agy")
         (self.state / "agy-usage.json").unlink()  # route.quota() keeps a reading for 10 minutes
         report, _ = self.check(env={"STUB_AGY_USAGE": usage_json(0.15)})
         self.assertEqual(report["clis"]["agy"]["status"], "degraded")  # enough for a few runs, not a fan-out
+
+    def test_gemini_quota_block_spares_agy_claude_pick(self):
+        # Review finding 17: a 1% Gemini quota must not block a configured agy Claude pick.
+        self.config({"routes": {"review": ["agy claude-opus-5-5[high]"]}})
+        report, code = self.check(tasks=["review"], env={
+            "STUB_AGY_USAGE": usage_json(0.01),
+            "STUB_AGY_MODELS": "gemini-4-neon  Neon\ngemini-helium  Helium\nclaude-opus-5-5  Claude Opus 5.5"})
+        review = self.routed(report, "review")
+        self.assertEqual(review["pick_cli"], "agy", review)
+        self.assertIn("claude-opus-5-5", review["pick"])
+        self.assertNotEqual(report["clis"]["agy"]["status"], "blocked")
+        self.assertFalse([f for f in review["findings"] if f["severity"] == "block"], review["findings"])
+        self.assertEqual(code, 0, readiness.render(report))
 
     def test_agy_catalog_missing_a_routed_model(self):
         report, _ = self.check(env={"STUB_AGY_MODELS": "gemini-4-neon  Neon\ngemini-helium  Helium"})
@@ -273,6 +288,48 @@ class Health(unittest.TestCase):
         self.assertTrue(cache and "detect --refresh" in cache[0]["remedy"], report["repo"])
         self.assertEqual(code, 1)
 
+    def write_cache(self, clis):
+        self.state.mkdir(parents=True, exist_ok=True)
+        (self.state / "detect.json").write_text(json.dumps({"epoch": time.time(), "scanned": "earlier", "clis": clis}),
+                                                encoding="utf-8")
+
+    def test_route_cache_gates_on_its_own_pick(self):
+        # Review finding 10: route.py picks from its cache. A cached pick that is absent now, a cache
+        # with no pick, or an inconclusive cached pick gates the exit; a disagreeing cache says refresh.
+        ok = {c: {"state": "ok", "login": "logged-in", "plan": None} for c in route.reg.HARNESSES}
+        self.write_cache(ok)
+        shutil.rmtree(self.stubs)
+        self.stubs = make_stubs(names=[c for c in CLIS if c != "codex"])
+        self.env["PATH"] = os.pathsep.join([str(self.stubs), os.path.dirname(shutil.which("git"))])
+        report, code = self.check(tasks=["implement"])
+        self.assertEqual(report["clis"]["codex"]["status"], "absent")
+        self.assertEqual(self.routed(report, "implement")["pick_cli"], "claude")
+        cache = [f for f in report["repo"] if f["check"] == "route-cache"]
+        self.assertTrue(cache and cache[0]["severity"] == "block" and "absent" in cache[0]["reason"]
+                        and "run route.py detect --refresh" in cache[0]["remedy"], cache)
+        self.assertEqual(code, 1)
+        # A cache that picks nothing (every CLI missing then) while this check has a pick.
+        self.write_cache({c: {"state": "missing", "login": "-", "plan": None} for c in route.reg.HARNESSES})
+        report, code = self.check(tasks=["implement"])
+        cache = [f for f in report["repo"] if f["check"] == "route-cache"]
+        self.assertTrue(cache and cache[0]["severity"] == "block" and "no pick" in cache[0]["reason"], cache)
+        self.assertEqual(code, 1)
+
+    def test_route_cache_disagreeing_or_inconclusive(self):
+        # The cache skipped codex (logged out then); codex works now: route.py still picks claude.
+        clis = {c: {"state": "ok", "login": "logged-in", "plan": None} for c in route.reg.HARNESSES}
+        clis["codex"] = {"state": "not-logged-in", "login": "not-logged-in", "plan": None}
+        self.write_cache(clis)
+        report, code = self.check(tasks=["implement"])
+        cache = [f for f in report["repo"] if f["check"] == "route-cache"]
+        self.assertTrue(cache and cache[0]["severity"] == "warn" and "run route.py detect --refresh" in cache[0]["remedy"], cache)
+        self.assertEqual(code, 0)
+        # The cache picks claude, whose login check is inconclusive now; this check picks codex.
+        report, code = self.check(tasks=["implement"], env={"STUB_CLAUDE_LOGIN": "garbage"})
+        cache = [f for f in report["repo"] if f["check"] == "route-cache"]
+        self.assertTrue(cache and cache[0]["severity"] == "inconclusive", cache)
+        self.assertEqual(code, 3)
+
     @unittest.skipUnless(os.name == "nt", "Windows only: a bare NAME.cmd that Git Bash cannot run")
     def test_cmd_only_binary_is_not_runnable_by_spawn(self):
         shutil.rmtree(self.stubs)
@@ -292,15 +349,22 @@ class Health(unittest.TestCase):
 
     # --- live ---
 
+    UUIDS = {"claude": "00000000-0000-4000-8000-00000000000c", "codex": "00000000-0000-4000-8000-00000000000d",
+             "grok": "00000000-0000-4000-8000-00000000000e", "agy": "00000000-0000-4000-8000-00000000000a",
+             "muse": "00000000-0000-4000-8000-00000000000f", "cursor": "00000000-0000-4000-8000-00000000000b"}
+
     def fake_spawn(self, outcomes, seen):
-        """A launcher that plays spawn.sh: writes status.json and last.md, leaves a hand-off file."""
+        """A launcher that plays spawn.sh: writes status.json and last.md, leaves a hand-off file it
+        recorded in handoff.txt (as a killed spawn.sh would)."""
         def launch(argv, timeout):
             cli = argv[argv.index("--backend") + 1]
             run = Path(argv[argv.index("--run") + 1])
             seen[cli] = argv
-            (Path(argv[argv.index("--project") + 1]) / (".delegate-brief-%s.md" % cli)).write_text("x", encoding="utf-8")
+            handoff = Path(argv[argv.index("--project") + 1]) / (".delegate-brief-%s.md" % self.UUIDS[cli])
+            handoff.write_text("x", encoding="utf-8")
+            (run / "handoff.txt").write_text(handoff.as_posix() + "\n", encoding="utf-8")
             cls, last, stderr = outcomes[cli]
-            status = {"failure_class": cls, "reset_at": None}
+            status = {"state": "finished", "failure_class": cls, "reset_at": None}
             if cls == "usage_limit" and "resets" in stderr:
                 status["reset_at"] = "2099-01-01T18:40:00"
             (run / "status.json").write_text(json.dumps(status), encoding="utf-8")
@@ -339,12 +403,78 @@ class Health(unittest.TestCase):
         self.assertEqual(clis["cursor"]["live"], "skipped")
         self.assertEqual(code, 1, "implement picks codex, which the canary found logged out")
         self.assertEqual(sorted(p.name for p in self.project.iterdir()), before, "canaries must leave no file in the project")
+        self.assertIn("--no-limit-wait", seen["claude"], "a canary is one model turn: no limit wait and resume (finding 13)")
         report, _ = self.check(live=True, trust=True, launch=self.fake_spawn(outcomes, seen))
         self.assertIn("--trust-project", seen["grok"])
 
+    def test_live_cleanup_deletes_only_recorded_handoffs(self):
+        # Review finding 1: another run's report that appears during the canaries survives; a recorded
+        # hand-off health cannot delete is reported, not counted as deleted.
+        other = self.project / ".delegate-report-11111111-2222-4333-8444-555555555555.md"
+        legacy = self.project / ".harness-subagent-notes.md"
+        stuck = self.project / (".delegate-report-%s.md" % self.UUIDS["muse"])
+        outcomes = {c: ("none", "VERDICT: OK %s\nRULES: none\n" % c, "") for c in ("claude", "codex", "grok", "agy", "muse")}
+        inner = self.fake_spawn(outcomes, {})
+
+        def launch(argv, timeout):
+            code = inner(argv, timeout)
+            other.write_text("VERDICT: another run's report", encoding="utf-8")
+            legacy.write_text("unrelated", encoding="utf-8")
+            if argv[argv.index("--backend") + 1] == "muse":
+                stuck.mkdir(exist_ok=True)  # a recorded path that cannot be unlinked
+                run = Path(argv[argv.index("--run") + 1])
+                with open(run / "handoff.txt", "a", encoding="utf-8") as fh:
+                    fh.write(stuck.as_posix() + "\n")
+            return code
+        report, _ = self.check(live=True, launch=launch)
+        self.assertTrue(other.is_file(), "another run's hand-off file must survive health --live")
+        self.assertTrue(legacy.is_file())
+        handoff = [f for f in report["repo"] if f["check"] == "handoff"]
+        deleted = [f for f in handoff if "health deleted them" in f["reason"]]
+        failed = [f for f in handoff if "could not delete" in f["reason"]]
+        self.assertTrue(deleted and stuck.name not in deleted[0]["reason"], handoff)
+        self.assertTrue(failed and stuck.name in failed[0]["reason"], handoff)
+        self.assertFalse(any(p.name.startswith(".delegate-brief-") for p in self.project.iterdir()))
+
+    def test_live_canary_probes_the_routed_model(self):
+        # Review finding 11: only agy, only Helium in the catalog: the canary runs Helium, not the
+        # missing everyday model, and the pick is proven by it.
+        self.config({"clis": {c: {"use": False} for c in ("claude", "codex", "grok", "muse", "cursor")}})
+        seen = {}
+        outcomes = {"agy": ("none", "VERDICT: OK agy\nRULES: none\n", "")}
+        report, code = self.check(live=True, tasks=["lookup"], launch=self.fake_spawn(outcomes, seen),
+                                  env={"STUB_AGY_MODELS": "gemini-helium  Gemini Helium"})
+        self.assertIn("agy", seen, report["clis"]["agy"]["findings"])
+        self.assertEqual(seen["agy"][seen["agy"].index("--model") + 1], "gemini-helium")
+        self.assertEqual(code, 0, readiness.render(report))
+
+    def test_live_pick_without_a_canary_is_inconclusive(self):
+        # A pick no canary can prove (cursor routed by config.json without use: true) is exit 3, not ready.
+        self.config({"routes": {"implement": ["cursor composer-2"]}})
+        seen = {}
+        outcomes = {c: ("none", "VERDICT: OK %s\nRULES: none\n" % c, "") for c in ("claude", "codex", "grok", "agy", "muse")}
+        report, code = self.check(live=True, tasks=["implement"], launch=self.fake_spawn(outcomes, seen))
+        self.assertEqual(self.routed(report, "implement")["pick_cli"], "cursor")
+        self.assertNotIn("cursor", seen)
+        self.assertTrue(any(f["severity"] == "inconclusive" and "no live canary" in f["reason"]
+                            for f in self.routed(report, "implement")["findings"]))
+        self.assertEqual(code, 3)
+
+    def test_canary_past_the_deadline_is_inconclusive(self):
+        # Review finding 12: health killed a canary that was still queued for a slot.
+        def launch(argv, timeout):
+            run = Path(argv[argv.index("--run") + 1])
+            (run / "status.json").write_text(json.dumps({"state": "running", "started": "now"}), encoding="utf-8")
+            return {"status": "timeout", "code": None, "out": "", "err": ""}
+        report, code = self.check(live=True, tasks=["implement"], launch=launch)
+        live = [f for f in self.findings(report, "codex", "live")]
+        self.assertTrue(live and live[0]["severity"] == "inconclusive" and "deadline" in live[0]["reason"]
+                        and "None" not in live[0]["reason"], live)
+        self.assertEqual(code, 3)
+
     def test_canary_classification(self):
         facts = {"rules": [{"name": "AGENTS.md", "rel": "AGENTS.md", "first": "# Rule one", "text": ""}]}
-        c = lambda cls, last="", err="", **st: readiness.classify_canary("grok", 0, dict({"failure_class": cls}, **st), last, err, facts, "R")  # noqa: E731
+        c = lambda cls, last="", err="", **st: readiness.classify_canary("grok", 0, dict({"state": "finished", "failure_class": cls}, **st), last, err, facts, "R")  # noqa: E731
         self.assertEqual(c("none", "VERDICT: OK grok\nRULES: `Rule one`")["verdict"], "ready")
         self.assertEqual(c("none", "VERDICT: OK grok\nRULES: none")["verdict"], "degraded")
         self.assertEqual(c("none", "VERDICT: OK grok\nRULES: # Rule one", project_changed=["?? x"])["verdict"], "degraded")
@@ -356,6 +486,61 @@ class Health(unittest.TestCase):
         self.assertEqual(c("timeout")["verdict"], "inconclusive")
         self.assertEqual(c("provider_error", err="503 overloaded")["verdict"], "inconclusive")
         self.assertEqual(readiness.classify_canary("grok", 2, None, "", "spawn.sh: unknown model", facts, "R")["verdict"], "inconclusive")
+        done = {"state": "finished", "failure_class": "none"}
+        # Review finding 14: a late failure beats an earlier VERDICT (agy: exit 3 after report.md).
+        late = readiness.classify_canary("agy", 3, done, "VERDICT: OK agy\nRULES: # Rule one",
+                                         "model gemini-x is not recognized as a known model", facts, "R")
+        self.assertEqual(late["verdict"], "blocked")
+        self.assertEqual(readiness.classify_canary("agy", 3, done, "VERDICT: OK agy\nRULES: # Rule one", "", facts, "R")["verdict"],
+                         "inconclusive")
+        self.assertEqual(readiness.classify_canary("codex", 1, done, "VERDICT: OK codex\nRULES: # Rule one",
+                                                   "This request was flagged for possible cybersecurity risk.", facts, "R")["verdict"],
+                         "blocked")
+        # Review finding 15: codex reads AGENTS.md untrusted too; quoting it proves rules, not trust.
+        codex = readiness.classify_canary("codex", 0, done, "VERDICT: OK codex\nRULES: # Rule one", "", facts, "R")
+        self.assertEqual((codex["verdict"], codex["rules"], codex.get("trust")), ("ready", "loaded (live)", None))
+        self.assertEqual(c("none", "VERDICT: OK grok\nRULES: `Rule one`").get("trust"), "trusted (live)")
+        # Review finding 12: an unfinished run is inconclusive with a reason, never "blocked: None".
+        running = readiness.classify_canary("codex", None, {"state": "running"}, "", "", facts, "R", timed_out=True)
+        self.assertEqual(running["verdict"], "inconclusive")
+        self.assertIn("deadline", running["reason"])
+
+    # --- bounded probes (review finding 16) ---
+
+    GRANDCHILD = ("import subprocess, sys, time; "
+                  "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(4)']); time.sleep(30)")
+
+    def test_run_checked_is_bounded_by_a_grandchild(self):
+        started = time.time()
+        code, _, err = route.reg.run_checked([sys.executable, "-c", self.GRANDCHILD], 0.5)
+        self.assertEqual(code, 1)
+        self.assertIn("timed out", err)
+        self.assertLess(time.time() - started, 3, "a grandchild holding the output must not outlive the deadline")
+
+    def test_agy_probes_are_bounded(self):
+        folder = Path(tempfile.mkdtemp(prefix="dlg-hang-"))
+        try:
+            (folder / "hang.py").write_text(self.GRANDCHILD, encoding="utf-8")
+            hang = Path(sys.executable).as_posix(), (folder / "hang.py").as_posix()
+            (folder / "agy").write_bytes(('#!/bin/sh\nexec "%s" "%s"\n' % hang).encode("utf-8"))
+            (folder / "agy").chmod(0o755)
+            if os.name == "nt":
+                (folder / "agy.cmd").write_bytes(('@"%s" "%s"\r\n' % (sys.executable, (folder / "hang.py"))).encode("utf-8"))
+            env = dict(self.env, PATH=str(folder))
+            with unittest.mock.patch.dict(os.environ, env), \
+                    unittest.mock.patch.object(route, "T_CATALOG", 1), unittest.mock.patch.object(route, "T_USAGE", 1):
+                started = time.time()
+                self.assertIsNone(route.agy_catalog())
+                self.assertIsNone(route.quota("agy"))
+                self.assertLess(time.time() - started, 8)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def test_git_status_probe_is_bounded(self):
+        with unittest.mock.patch.object(runs.reg, "run_bounded", wraps=runs.reg.run_bounded) as bounded:
+            runs.git_status(self.project)
+            readiness.repo_facts(self.project)
+        self.assertTrue(any(call.args[0][-3:] == ["status", "--porcelain", "-uall"] for call in bounded.call_args_list))
 
     # --- the command line ---
 

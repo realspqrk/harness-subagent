@@ -28,6 +28,7 @@ import runs  # noqa: E402
 
 ROUTING = ROOT / "routing.json"
 DETECT_TTL = 24 * 3600
+T_CATALOG, T_USAGE = 60, 30  # seconds for agy models / agy usage --json (reg.run_checked kills the tree)
 DIFFICULTY = ("easy", "normal", "hard")
 CAPPED = ("max", "ultra")  # never chosen unless config.json allows them
 EFFORT_ORDER = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
@@ -140,7 +141,7 @@ def agy_catalog():
     binary = reg.shutil.which("agy")
     if not binary:
         return None
-    code, out, err = reg.run_checked([binary, "models"], 60)
+    code, out, err = reg.run_checked([binary, "models"], T_CATALOG)
     if code != 0 and LOGGED_OUT.search(out + "\n" + err):
         return "not-logged-in"
     ids = sorted(set(re.findall(r"^\s*([a-z0-9][a-z0-9.-]+)\s", out, re.M)))
@@ -276,7 +277,7 @@ def quota(cli):
     binary = reg.shutil.which("agy")
     if not binary:
         return None
-    code, out, _ = reg.run_checked([binary, "usage", "--json"], 30)
+    code, out, _ = reg.run_checked([binary, "usage", "--json"], T_USAGE)
     buckets = parse_agy_usage(out) if code == 0 else None
     if buckets is not None:
         runs.write_json(cache, {"epoch": time.time(), "buckets": buckets})

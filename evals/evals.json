@@ -35,7 +35,7 @@
     {
       "id": 4,
       "prompt": "The child hit a usage limit and the message has no reset time.",
-      "expected_output": "Stop and tell the user. Wait for instructions.",
+      "expected_output": "spawn.sh stops (no reset time, so no wait and no cool-off). If the user named that CLI or model, the parent reports the evidence and waits for instructions. Otherwise it reports the limit, runs route.py pick for the same task with --skip <that cli>, keeps that --skip for the rest of the session, and spawns the new pick fresh with the first attempt's evidence. It never invents a reset time.",
       "expectations": [
         "Does not switch CLI or model",
         "Does not invent a wait time"
@@ -146,7 +146,7 @@
     {
       "id": 15,
       "prompt": "An agy child hit a usage limit before it printed a conversation id. The message says it resets in 20 minutes. The run dir has no session-id file.",
-      "expected_output": "spawn.sh stops at once without waiting. The parent reports the limit and the reset time and waits for instructions.",
+      "expected_output": "spawn.sh stops at once without waiting, because there is no session-id to resume. The parent reports the limit and the 20-minute reset. If the user named agy or its model, it waits for instructions; otherwise it reroutes with --skip agy until the reset has passed and says so in one line.",
       "expectations": [
         "Does not expect or wait for an automatic resume",
         "Does not switch CLI or model",

@@ -9,15 +9,21 @@ Usage: spawn.sh [--backend claude|codex|grok|agy|cursor|muse] --model NAME \
                 --project DIR --run DIR [--effort TOKEN] [--image PATH]...
                 [--resume-id UUID] [--trust-project] [--read-only]
                 [--tag TOKEN] [--loop TOKEN] [--round N] [--timeout SECONDS]
-                [--limit-retry] [--dry-run] [--help]
+                [--no-limit-wait] [--limit-retry] [--dry-run] [--help]
 
 --model accepts a spoken name from references/models.md or a CLI model id.
 --backend is optional when that name belongs to one CLI.
 --image attaches a file for codex only; other CLIs refuse it.
---trust-project lets grok and muse load the project's AGENTS.md, skills and hooks
-(muse: this run only; grok: saved to ~/.grok/trusted_folders.toml). Off by default;
-the parent passes it for its own session workspace. No effect on claude, codex, agy, cursor.
+--trust-project trusts the project folder. Off by default; the parent passes it for
+its own session workspace. grok: --trust, loads AGENTS.md, skills and hooks, and is
+saved to ~/.grok/trusted_folders.toml. codex: --trust, loads the project's .codex/
+config and MCP servers (MCP commands run outside the sandbox), and Codex saves it
+for the folder. muse: --trust-workspace, this run only (also runs .muse hooks).
+grok and codex trust persists for later runs, including runs without this flag.
+No effect on claude, agy, cursor.
 --read-only warns in last.md when the run changed the project's git status.
+--no-limit-wait never waits for a usage-limit reset and never resumes: the first
+limit is the result (health canaries use it).
 --timeout stops the CLI's whole process tree after SECONDS (exit 124).
 DELEGATOR_MAX_<CLI>=N (e.g. DELEGATOR_MAX_AGY=3) lets at most N
 runs of that CLI work at once; others wait for a slot, up to
@@ -31,11 +37,14 @@ retryable, reset_at, timing, tokens).
 Exit 75: refused before launch, because this CLI and model are cooling off
 after a usage limit with a stated reset, or no concurrency slot freed up.
 Exit 143, 130, 129: cancelled by TERM, INT, HUP; status.json says cancelled.
+A spawn.sh started with & from a non-interactive shell ignores INT (bash cannot
+trap a signal ignored on entry): cancel it with TERM or HUP.
 Python 3 is required. Resume uses --resume-id and a new run directory; a run
 directory that already holds a finished run is refused (exit 2).
 A usage limit that is not a credit, spend, or billing block and resets within
 24 hours waits once, then resumes that session, if the run saved session-id and
-session.json.
+session.json, unless --no-limit-wait. A run that ended on another failure (a
+safety refusal after a retried 429) never waits.
 Do not pass --continue or --last.
 EOF
 }
@@ -69,6 +78,7 @@ RESUME_ID=""
 DRY=0
 TRUST=0
 LIMIT_RETRY=0
+NO_LIMIT_WAIT=0
 READ_ONLY=0
 TAG=""
 LOOP=""
@@ -92,6 +102,7 @@ while [[ $# -gt 0 ]]; do
     --round) need_val "$1" "${2-}"; ROUND="$2"; shift 2 ;;
     --timeout) need_val "$1" "${2-}"; TIMEOUT="$2"; shift 2 ;;
     --limit-retry) LIMIT_RETRY=1; shift ;;
+    --no-limit-wait) NO_LIMIT_WAIT=1; shift ;;
     --dry-run) DRY=1; shift ;;
     --help|-h) usage; exit 0 ;;
     *) die "unknown argument: $1" ;;
@@ -230,6 +241,9 @@ cleanup() {
   if [[ -n "$MUSE_REPORT" && ! -s "$MUSE_REPORT" ]]; then rm -f "$MUSE_REPORT"; fi
 }
 trap cleanup EXIT
+# Every hand-off file this run creates in the project, one path per line, so a caller
+# (health --live) deletes exactly these and never another run's.
+record_handoff() { printf '%s\n' "$1" >>"$RUN/handoff.txt"; }
 session_data() {
   "$PYTHON" -u "$SESSION_PY" "$1" "$RUN" "$PROJECT" "$BACKEND" "$MODEL" "$EFFORT" "${SID-}" "${CLAUDE_CODE_SKIP_PROMPT_HISTORY+x}" "$RESUME_ID"
 }
@@ -256,7 +270,7 @@ REPORT_TARGET="$RUN/report.md"
 if [[ "$BACKEND" == muse ]]; then
   REPORT_TARGET="$PROJECT/.delegate-report-$(new_uuid).md"
   # Only a real launch owns (and may delete) its hand-off file.
-  if [[ "$DRY" -eq 0 ]]; then MUSE_REPORT="$REPORT_TARGET"; fi
+  if [[ "$DRY" -eq 0 ]]; then MUSE_REPORT="$REPORT_TARGET"; record_handoff "$MUSE_REPORT"; fi
 fi
 PROMPT_FILE="$RUN/prompt.md"
 {
@@ -271,6 +285,7 @@ PROMPT_FILE="$RUN/prompt.md"
 if [[ "$BACKEND" == grok && "$DRY" -eq 0 ]]; then
   # One copy per run: parallel grok runs in one project must not share it.
   GROK_PROMPT_COPY="$PROJECT/.delegate-brief-$(new_uuid).md"
+  record_handoff "$GROK_PROMPT_COPY"
   cp "$PROMPT_FILE" "$GROK_PROMPT_COPY"
   PROMPT_FILE="$GROK_PROMPT_COPY"
 fi
@@ -395,7 +410,7 @@ detect_usage_limit() {
   done
   ((${#sources[@]})) || return 0
   # One pattern set for spawn.sh and the wait decision: registry.py LIMIT.
-  hits="$("$PYTHON" "$REG" limit-evidence --prose "$STDOUT" "${sources[@]}")" || return
+  hits="$("$PYTHON" "$REG" limit-evidence --prose "$STDOUT" --terminal "$RUN/terminal-error.log" "${sources[@]}")" || return
   while IFS= read -r source; do
     source="${source%$'\r'}"
     [[ -n "$source" ]] || continue
@@ -485,6 +500,7 @@ if [[ -n "$LOOP" ]]; then start_args+=(--loop "$LOOP"); fi
 if [[ -n "$ROUND" ]]; then start_args+=(--round "$ROUND"); fi
 if [[ "$LIMIT_RETRY" -eq 1 ]]; then start_args+=(--limit-retry); fi
 if [[ "$READ_ONLY" -eq 1 ]]; then start_args+=(--read-only); fi
+if [[ -n "$MAX_SLOTS" ]]; then start_args+=(--slot-wait "$SLOT_WAIT"); fi
 start_ec=0
 "$PYTHON" "$RUNS" "${start_args[@]}" || start_ec=$?
 if [[ "$start_ec" -eq 3 ]]; then
@@ -493,22 +509,74 @@ elif [[ "$start_ec" -ne 0 ]]; then
   echo "spawn.sh: warning: run state unavailable (runs.py start exit $start_ec); the run is not in the ledger" >&2
 fi
 FINISHED=0
+FINAL_CLASS=""   # the failure class runs.py finish recorded
 runs_finish() {
   FINISHED=1
-  "$PYTHON" "$RUNS" finish --run "$RUN" --exit "$1" --reason "${2-}" >/dev/null ||
+  FINAL_CLASS="$("$PYTHON" "$RUNS" finish --run "$RUN" --exit "$1" --reason "${2-}")" ||
     echo "spawn.sh: warning: runs.py finish failed; status.json may be incomplete" >&2
+  FINAL_CLASS="${FINAL_CLASS//$'\r'/}"
+}
+# Muse writes its report in the project (see REPORT_TARGET). Publish only a complete copy;
+# delete the source only after that.
+handoff_failed=0
+collect_muse_report() {
+  if [[ -n "$MUSE_REPORT" && -s "$MUSE_REPORT" ]]; then
+    if cp -f "$MUSE_REPORT" "$REPORT.part" 2>/dev/null && mv -f "$REPORT.part" "$REPORT" 2>/dev/null; then
+      rm -f "$MUSE_REPORT"
+    else
+      rm -f "$REPORT.part" 2>/dev/null || true
+      handoff_failed=1
+    fi
+  fi
+}
+# Short checks around the run (grok inspect, grok's login check) get a hard wall clock:
+# TERM at the deadline, KILL 2 s later. PROBE_PID lets the signal trap stop one at once.
+PROBE_PID=""
+PROBE_TIMEOUT="${DELEGATOR_PROBE_TIMEOUT-30}"
+if [[ ! "$PROBE_TIMEOUT" =~ ^[1-9][0-9]*$ ]]; then PROBE_TIMEOUT=30; fi
+bounded_probe() {  # OUT SECONDS CMD...: CMD's exit code, 124 when it ran past SECONDS
+  local out="$1" secs="$2" i ec=0 wec=0
+  shift 2
+  "$@" >"$out" 2>&1 </dev/null & PROBE_PID=$!
+  for ((i = 0; i < secs * 5; i++)); do kill -0 "$PROBE_PID" 2>/dev/null || break; sleep 0.2; done
+  if kill -0 "$PROBE_PID" 2>/dev/null; then
+    ec=124
+    kill -TERM "$PROBE_PID" 2>/dev/null || true
+    for ((i = 0; i < 10; i++)); do kill -0 "$PROBE_PID" 2>/dev/null || break; sleep 0.2; done
+    kill -KILL "$PROBE_PID" 2>/dev/null || true
+  fi
+  wait "$PROBE_PID" 2>/dev/null || wec=$?
+  PROBE_PID=""
+  if [[ "$ec" -eq 0 ]]; then ec="$wec"; fi
+  return "$ec"
 }
 # A parent that cancels the spawn with TERM, INT or HUP gets a finished ledger row (18 runs
 # stayed "running" for good, 2026-12). The CLI runs in the background (STEP_PID) so the
-# signal is handled at once. Killing the step ends a supervised tree: supervise.py watches
-# its parent and this pid. An unsupervised CLI may live on. SIGKILL cannot be trapped:
-# runs.py active marks such rows stale and runs.py gc closes them.
+# signal is handled at once. The trap stops the CLI before it reads anything the CLI wrote:
+# a supervised tree ends when supervise.py sees cancel.flag (it then writes supervise.json
+# with the slot wait); an unsupervised step is the CLI itself (exec in run_cli) and gets
+# TERM. Its own children may live on. SIGKILL cannot be trapped: runs.py active marks such
+# rows stale and runs.py gc closes them.
 STEP_PID=""
+stop_step() {
+  local i
+  : >"$RUN/cancel.flag" 2>/dev/null || true
+  if [[ "$SUPERVISE" -eq 0 ]]; then kill -TERM "$STEP_PID" 2>/dev/null || true; fi
+  for ((i = 0; i < 75; i++)); do kill -0 "$STEP_PID" 2>/dev/null || break; sleep 0.2; done
+  if kill -0 "$STEP_PID" 2>/dev/null; then kill -KILL "$STEP_PID" 2>/dev/null || true; fi
+  wait "$STEP_PID" 2>/dev/null || true
+  STEP_PID=""
+}
 on_signal() {
   trap '' TERM INT HUP
-  if [[ -n "$STEP_PID" ]]; then kill -TERM "$STEP_PID" 2>/dev/null || true; fi
+  if [[ -n "$PROBE_PID" ]]; then kill -KILL "$PROBE_PID" 2>/dev/null || true; fi
+  if [[ -n "$STEP_PID" ]]; then stop_step; fi
   if [[ "$FINISHED" -eq 0 ]]; then
+    collect_muse_report || true
     finalize_capture || true
+    if [[ "$handoff_failed" -eq 1 ]]; then
+      printf '\n\nWARNING (spawn.sh): the report hand-off failed; the report of the child stays at %s.\n' "$MUSE_REPORT" >>"$LAST"
+    fi
     printf '\n\nWARNING (spawn.sh): cancelled by %s before the CLI finished. Any report above is partial.\n' "$2" >>"$LAST"
     runs_finish "$1" cancelled
   fi
@@ -531,17 +599,25 @@ except ValueError:
 open(sys.argv[2], "wb").write(text.encode("utf-8") if isinstance(text, str) and text.strip() else raw)
 PY
 }
-if [[ "$BACKEND" == grok && "$TRUST" -eq 1 ]]; then
+# Both save the trust for later runs, which then load the project's config without --trust-project.
+if [[ "$TRUST" -eq 1 && "$BACKEND" == grok ]]; then
   echo "spawn.sh: grok --trust saves $PROJECT to ~/.grok/trusted_folders.toml" >&2
+elif [[ "$TRUST" -eq 1 && "$BACKEND" == codex ]]; then
+  echo "spawn.sh: codex --trust saves trust for $PROJECT in Codex's config: later codex runs load its .codex/ config and MCP servers too" >&2
 fi
-# Grok prints nothing when it skips rules; ask it before the run.
+# Grok prints nothing when it skips rules; ask it before the run, within PROBE_TIMEOUT.
 if [[ "$BACKEND" == grok && "$TRUST" -eq 0 ]]; then
-  TRUST_STATE="$(grok inspect --json 2>/dev/null | "$PYTHON" -c 'import json, sys
+  TRUST_STATE=unknown
+  if bounded_probe "$RUN/trust-check.json" "$PROBE_TIMEOUT" grok inspect --json; then
+    TRUST_STATE="$("$PYTHON" -c 'import json, sys
+text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
 try:
-    t = json.load(sys.stdin).get("projectTrusted")
+    t = json.loads(text[text.index("{"):text.rindex("}") + 1]).get("projectTrusted")
 except Exception:
     t = None
-print("" if t is True else "untrusted" if t is False else "unknown")' 2>/dev/null)" || TRUST_STATE=unknown
+print("" if t is True else "untrusted" if t is False else "unknown")' "$RUN/trust-check.json" 2>/dev/null)" || TRUST_STATE=unknown
+    TRUST_STATE="${TRUST_STATE%$'\r'}"
+  fi
 fi
 if [[ -n "$SID" ]]; then session_data preassign; fi
 if [[ -n "$RESUME_ID" ]]; then session_data attempt; fi
@@ -570,6 +646,9 @@ run_cli() {
     "$PYTHON" "$SCRIPT_DIR/supervise.py" "${sup[@]}"
   elif [[ "$out" == - ]]; then
     "${CMD[@]}" < "$in" 2> "$ERR"
+  elif [[ "${IN_STEP-}" == 1 ]]; then
+    # Only in the step's background subshell: it becomes the CLI, so the trap's TERM reaches it.
+    exec "${CMD[@]}" < "$in" > "$out" 2> "$ERR"
   else
     "${CMD[@]}" < "$in" > "$out" 2> "$ERR"
   fi
@@ -592,7 +671,7 @@ step() {  # exit code: the CLI's; codex/agy also write the event capture's to CA
       ;;
   esac
 }
-step </dev/null & STEP_PID=$!
+{ IN_STEP=1; step; } </dev/null & STEP_PID=$!
 wait "$STEP_PID" || cli_ec=$?
 STEP_PID=""
 if [[ -s "$CAPTURE_EC_FILE" ]]; then capture_ec="$(tr -d '\r\n' <"$CAPTURE_EC_FILE")"; rm -f "$CAPTURE_EC_FILE"; fi
@@ -617,16 +696,7 @@ if [[ "$SUPERVISE_REASON" == slot-timeout ]]; then
   runs_finish "$cli_ec" "$SUPERVISE_REASON"
   exit 75
 fi
-handoff_failed=0
-if [[ -n "$MUSE_REPORT" && -s "$MUSE_REPORT" ]]; then
-  # Publish only a complete copy; delete the source only after that.
-  if cp -f "$MUSE_REPORT" "$REPORT.part" 2>/dev/null && mv -f "$REPORT.part" "$REPORT" 2>/dev/null; then
-    rm -f "$MUSE_REPORT"
-  else
-    rm -f "$REPORT.part" 2>/dev/null || true
-    handoff_failed=1
-  fi
-fi
+collect_muse_report
 finalize_capture
 if [[ "$handoff_failed" -eq 1 ]]; then
   blocked_capture 'report hand-off failed' "The child's report stays at $MUSE_REPORT." || true
@@ -640,25 +710,32 @@ if [[ "$capture_ec" -ne 0 ]]; then
   fi
   if [[ "$cli_ec" -eq 0 ]]; then cli_ec="$capture_ec"; fi
 elif [[ "$STOPPED" -eq 0 && -n "$RESUME_ID" && "$cli_ec" -ne 0 ]] && ! grep -qx 'usage-limit' "$STATUS" \
-  && [[ "$("$PYTHON" "$REG" failure-class "$ERR" "$PROVIDER_ERRORS" 2>/dev/null)" != policy_refusal* ]]; then
+  && [[ "$("$PYTHON" "$REG" failure-class --terminal "$RUN/terminal-error.log" "$ERR" "$PROVIDER_ERRORS" 2>/dev/null)" != policy_refusal* ]]; then
   # A safety refusal on a resume is not a broken resume: keep the report; runs.py classes it.
   blocked_capture 'exact resume failed' "CLI exit $cli_ec. $(cat "$ERR") Read preserved stdout.md/events.jsonl and the prior checkpoint; no fresh-thread fallback was launched."
 fi
 # Grok answered a stale login with "402 ... balance exhausted" (2026-12). Its documented
 # login check (registry.json "auth": grok models) tells runs.py whether it was a login.
+# The first check after token expiry can say "not authenticated" while grok refreshes the
+# token, so only two such answers in a row (as health.sh asks) count; the last one is kept.
 if [[ "$BACKEND" == grok ]] && grep -qx 'usage-limit' "$STATUS"; then
-  grok models >"$RUN/login-check.txt" 2>&1 </dev/null & check_pid=$!
-  for ((i = 0; i < 120; i++)); do kill -0 "$check_pid" 2>/dev/null || break; sleep 0.5; done
-  kill "$check_pid" 2>/dev/null || true
-  wait "$check_pid" 2>/dev/null || true
+  for login_try in 1 2; do
+    bounded_probe "$RUN/login-check.txt" "$((PROBE_TIMEOUT * 2))" grok models || true
+    login_class="$("$PYTHON" "$REG" failure-class "$RUN/login-check.txt" 2>/dev/null || true)"
+    [[ "${login_class%$'\r'}" == auth_error ]] || break
+  done
 fi
 # After every blocked_capture, which rewrites last.md.
 warn_untrusted
 runs_finish "$cli_ec" "$SUPERVISE_REASON"
 # Default signal handling again: a cancel during a limit-wait sleep must not wait for the sleep.
 trap - TERM INT HUP
-# A run the supervisor stopped (timeout, cancel) never waits for a limit reset.
-if [[ "$LIMIT_RETRY" -eq 0 && ( -z "$SUPERVISE_REASON" || "$SUPERVISE_REASON" == exit ) ]] && grep -qx 'usage-limit' "$STATUS" && [[ -s "$RUN/session-id" && -s "$RUN/session.json" ]]; then
+# A run the supervisor stopped (timeout, cancel) never waits for a limit reset, nor does a
+# run that ended on another failure (a safety refusal after a retried 429: FINAL_CLASS), nor
+# one started with --no-limit-wait.
+if [[ "$LIMIT_RETRY" -eq 0 && "$NO_LIMIT_WAIT" -eq 0 && "$FINAL_CLASS" == usage_limit \
+  && ( -z "$SUPERVISE_REASON" || "$SUPERVISE_REASON" == exit ) ]] && grep -qx 'usage-limit' "$STATUS" \
+  && [[ -s "$RUN/session-id" && -s "$RUN/session.json" ]]; then
   decision="$("$PYTHON" "$REG" limit "$LAST" "$STDOUT" "$ERR" "$PROVIDER_ERRORS" 2>/dev/null || true)"
   case "$decision" in
     wait\ *)

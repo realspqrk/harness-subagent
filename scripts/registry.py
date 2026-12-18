@@ -7,8 +7,10 @@ import math
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -181,12 +183,26 @@ RETRYABLE = {"none": False, "usage_limit": True, "auth_error": False, "permissio
              "policy_refusal": False, "no_verdict": False}
 
 
-def classify(capture_status, text, errors=True):
+def terminal_class(terminal):
+    """Class of the CLI's final error (turn.failed, thread.failed, an error result), or None.
+    A CLI retries a 429 and then ends on another failure (codex 2026-12: a retried 429, then a
+    safety refusal): the error that ended the run decides, not an earlier retried one."""
+    if not terminal or not terminal.strip():
+        return None
+    cls = classify("no-verdict", terminal)
+    return None if cls == "no_verdict" else cls
+
+
+def classify(capture_status, text, errors=True, terminal=""):
     """Map a finished run to one failure class. capture-status.txt stays the coarse token.
 
-    errors=False: text includes the child's own prose, so a policy refusal is not read from it."""
+    errors=False: text includes the child's own prose, so a policy refusal is not read from it.
+    terminal: the CLI's final error event; a non-limit class there beats a limit seen earlier."""
     if capture_status in ("ok", "ok-report"):
         return "none"
+    final = terminal_class(terminal)
+    if final and final != "usage_limit":
+        return final
     if capture_status == "usage-limit" or LIMIT.search(text):
         return "usage_limit"
     for name, pattern in FAILURE_PATTERNS:
@@ -280,19 +296,53 @@ def limit_decision(text, now):
     return "wait %d" % seconds
 
 
-def run_checked(argv, timeout):
+def kill_tree(proc):
+    if os.name == "nt":
+        taskkill = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "taskkill.exe")
+        try:
+            subprocess.run([taskkill, "/F", "/T", "/PID", str(proc.pid)], capture_output=True, timeout=15)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
     try:
-        proc = subprocess.run(
-            argv,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            encoding="utf-8",
-            errors="replace",
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return 1, "", str(exc)
-    return proc.returncode, proc.stdout or "", proc.stderr or ""
+        proc.kill()
+        proc.wait(timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def run_bounded(argv, timeout, cwd=None, env=None):
+    """Run argv with a hard wall clock. Output goes to temp files, not pipes: on Windows,
+    subprocess.run(capture_output=True, timeout=...) still waits for a grandchild that holds the
+    pipes after a killed npm or .cmd shim. The whole tree is killed at the deadline.
+    status: ok, timeout, error."""
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        extra = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+        try:
+            proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=err, cwd=cwd, env=env, **extra)
+        except OSError as exc:
+            return {"status": "error", "code": None, "out": "", "err": str(exc)}
+        try:
+            code, status = proc.wait(timeout=timeout), "ok"
+        except subprocess.TimeoutExpired:
+            kill_tree(proc)
+            code, status = None, "timeout"
+        out.seek(0)
+        err.seek(0)
+        return {"status": status, "code": code, "out": out.read().decode("utf-8", "replace"),
+                "err": err.read().decode("utf-8", "replace")}
+
+
+def run_checked(argv, timeout):
+    """(code, stdout, stderr) through run_bounded; code 1 when it did not start or timed out."""
+    result = run_bounded(argv, timeout)
+    if result["status"] != "ok":
+        return 1, result["out"], result["err"] or ("timed out after %ss" % timeout)
+    return result["code"], result["out"], result["err"]
 
 
 def check_login(binary, spec):
@@ -349,6 +399,13 @@ def health(do_update):
     raise SystemExit(1 if failed else 0)
 
 
+def read_optional(name):
+    """A file's text, "" when no name was given or it does not exist."""
+    if not name or not Path(name).is_file():
+        return ""
+    return Path(name).read_text(encoding="utf-8", errors="replace")
+
+
 def main():
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -368,9 +425,11 @@ def main():
 
     evi = sub.add_parser("limit-evidence")
     evi.add_argument("--prose", help="the child's own output: evidence only if the error streams show no other failure")
+    evi.add_argument("--terminal", help="the CLI's final error: a non-limit failure there means no limit evidence")
     evi.add_argument("files", nargs="*")
 
     fcl = sub.add_parser("failure-class", help="class of the CLI's own error streams (stderr, error events)")
+    fcl.add_argument("--terminal", help="the CLI's final error, which outranks earlier errors")
     fcl.add_argument("files", nargs="*")
 
     hea = sub.add_parser("health")
@@ -408,10 +467,12 @@ def main():
         return
     if args.cmd == "limit-evidence":
         # Print each file that holds limit or billing text; spawn.sh quotes them as evidence.
+        final = terminal_class(read_optional(args.terminal))
+        if final and final != "usage_limit":
+            return  # the run ended on another failure; an earlier retried limit is not its result
         texts = {}
         for name in args.files:
-            path = Path(name)
-            texts[name] = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+            texts[name] = read_optional(name)
         # A report that discusses rate limits is not a limit when stderr names another failure.
         other_failure = any(not LIMIT.search(text) and any(rx.search(text) for _, rx in FAILURE_PATTERNS)
                             for name, text in texts.items() if name != args.prose)
@@ -422,8 +483,8 @@ def main():
                 print(name)
         return
     if args.cmd == "failure-class":
-        print(classify("no-verdict", "\n".join(Path(name).read_text(encoding="utf-8", errors="replace")
-                                                for name in args.files if Path(name).is_file())))
+        print(classify("no-verdict", "\n".join(read_optional(name) for name in args.files),
+                       terminal=read_optional(args.terminal)))
         return
     if args.cmd == "health":
         if args.project is None and (args.live or args.trust_project or args.task or args.self_vendor or args.json):

@@ -229,8 +229,13 @@ def main():
                   file=sys.stderr)
 
     first_ppid = os.getppid()
+    # spawn.sh's signal trap drops this file, then waits for us to stop the tree and write
+    # supervise.json. On Windows a Git Bash signal cannot reach this native process.
+    cancel_flag = run / "cancel.flag"
 
     def parent_alive():
+        if cancel_flag.exists():
+            return False
         if WINDOWS:
             return all(win_process_alive(pid) for pid in args.parent_winpid)
         if os.getppid() != first_ppid:
@@ -246,8 +251,14 @@ def main():
 
     slot_fd = None
     if args.slot_key and args.max > 0:
-        from runs import state_dir
+        from runs import state_dir, write_json
         began = time.monotonic()
+        # Queue start on disk at once: a run cancelled while it queues still records its wait.
+        slot_file = run / "slot.json"
+        try:
+            write_json(slot_file, {"queued_epoch": time.time(), "slot_wait_s": None})
+        except OSError:
+            pass
         folder = state_dir() / "slots" / args.slot_key
         cooled = None
         if args.cooloff_model:
@@ -261,6 +272,10 @@ def main():
             result["reason"] = "slot-error"
             finish(2)
         result["slot_wait_s"] = round(time.monotonic() - began, 1)
+        try:
+            write_json(slot_file, {"queued_epoch": time.time() - result["slot_wait_s"], "slot_wait_s": result["slot_wait_s"]})
+        except OSError:
+            pass
         if result["slot"] == "cooloff":
             result["slot"] = None
             result["reason"] = "cooloff"

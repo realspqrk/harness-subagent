@@ -75,6 +75,7 @@ try:
         # error so the CLI is not SIGPIPEd and events.jsonl stays complete.
         # Read stdin as bytes: locale text mode (cp1252) mojibakes UTF-8 and
         # collapses CRLF. Decode UTF-8 per record for parse only.
+        (run / 'terminal-error.log').unlink(missing_ok=True)
         with (run / 'provider-errors.log').open('w', encoding='utf-8', newline='\n') as errors:
             with (run / 'events.jsonl').open('wb') as events_out:
                 for raw in sys.stdin.buffer:
@@ -126,13 +127,22 @@ try:
                                 if delta.get('type') == 'text_delta' and isinstance(delta.get('text'), str):
                                     deltas.append(delta['text'])
                         error = None
+                        terminal = kind in ('thread.failed', 'turn.failed')
                         if kind in ('error', 'thread.failed', 'turn.failed'):
                             error = event.get('error', event.get('message'))
                         elif kind == 'result' and (result.get('error') or result.get('is_error')):
                             error = result.get('error', result.get('response'))
+                            terminal = True
                         if error is not None:
-                            errors.write((error if isinstance(error, str) else json.dumps(error, ensure_ascii=False)) + '\n')
+                            line = (error if isinstance(error, str) else json.dumps(error, ensure_ascii=False)) + '\n'
+                            errors.write(line)
                             errors.flush()
+                        # The error that ended the run, apart from errors the CLI retried before it.
+                        if terminal and error is not None:
+                            with (run / 'terminal-error.log').open('w', encoding='utf-8', newline='\n') as final:
+                                final.write(line)
+                        elif kind in ('turn.completed', 'result'):
+                            (run / 'terminal-error.log').unlink(missing_ok=True)
                     except Exception as exc:
                         if parse_error is None:
                             parse_error = exc

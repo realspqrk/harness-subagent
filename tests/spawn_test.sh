@@ -259,10 +259,15 @@ pf=""
 while [[ $# -gt 0 ]]; do [[ "$1" == --prompt-file ]] && pf="$2"; shift; done
 dest="$(sed -n 's/^Write report\.md to \(.*\) before you exit\..*/\1/p' "$pf" | tail -n 1)"
 case "$dest" in
-  "$(pwd -P)"/*|"$(cygpath -m "$(pwd -P)" 2>/dev/null)"/*) printf 'VERDICT — MUSE_OK\n' >"$dest" ;;
+  "$(pwd -P)"/*|"$(cygpath -m "$(pwd -P)" 2>/dev/null)"/*) printf '%s\n' "${STUB_MUSE_REPORT:-VERDICT — MUSE_OK}" >"$dest" ;;
   *) echo "sandbox: write outside workspace denied: $dest" >&2 ;;
 esac
 [[ -n "${STUB_UNTRUSTED-}" ]] && echo "muse: warning: rules file at AGENTS.md exists, but the workspace is untrusted, so it is skipped for this session; restart with --trust-workspace to load project rules" >&2
+[[ -n "${STUB_READY-}" ]] && : >"$STUB_READY"
+# STUB_SLEEP: keep writing the report after the first line (a cancel must stop this writer first).
+if [[ -n "${STUB_SLEEP-}" ]]; then
+  for ((i = 0; i < STUB_SLEEP * 5; i++)); do sleep 0.2; printf 'still writing\n' >>"$dest"; done
+fi
 echo "Done."
 SH
 # grok stub: `inspect --json` reports $STUB_TRUSTED (default false). A run waits
@@ -270,11 +275,20 @@ SH
 # and replays $STUB_FIXTURE or answers on stdout.
 cat >"$STUBS/grok" <<'SH'
 #!/usr/bin/env bash
-if [[ "$1" == inspect ]]; then printf '{"projectTrusted": %s}
-' "${STUB_TRUSTED:-false}"; exit 0; fi
-# The login check (registry.json auth): $STUB_AUTH, logged in by default.
-if [[ "$1" == models ]]; then printf '%s
-' "${STUB_AUTH:-You are logged in with grok.com.}"; exit 0; fi
+if [[ "$1" == inspect ]]; then
+  [[ -n "${STUB_READY-}" ]] && : >"$STUB_READY.inspect"
+  if [[ -n "${STUB_INSPECT_IGNORE_TERM-}" ]]; then trap '' TERM; fi
+  if [[ -n "${STUB_INSPECT_SLEEP-}" ]]; then sleep "$STUB_INSPECT_SLEEP"; fi
+  printf '{"projectTrusted": %s}
+' "${STUB_TRUSTED:-false}"; exit 0
+fi
+# The login check (registry.json auth): $STUB_AUTH, logged in by default. STUB_AUTH_FLAP=FILE:
+# not authenticated once (a token refresh), logged in after that.
+if [[ "$1" == models ]]; then
+  if [[ -n "${STUB_AUTH_FLAP-}" && ! -e "$STUB_AUTH_FLAP" ]]; then : >"$STUB_AUTH_FLAP"; echo "You are not authenticated."; exit 0; fi
+  printf '%s
+' "${STUB_AUTH:-You are logged in with grok.com.}"; exit 0
+fi
 pf=""
 while [[ $# -gt 0 ]]; do [[ "$1" == --prompt-file ]] && pf="$2"; shift; done
 sleep "${STUB_SLEEP:-0}"
@@ -486,6 +500,17 @@ else
   fail_msg "agy wait (exit=$ec status=$(cat "$run/capture-status.txt" 2>/dev/null) last=$(head -c 200 "$run/last.md" 2>/dev/null) err=$err)"
 fi
 
+# --no-limit-wait (health canaries): the same short reset is reported, never waited for.
+new_run
+run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/agy-429" STUB_RESET=1s DELEGATOR_WAIT_BUFFER=0 "$BASH_BIN" "$SPAWN" --backend agy --model quota-n --project "$ROOT" --run "$run" --no-limit-wait
+if [[ "$ec" -ne 0 && "$(cat "$run/capture-status.txt")" == usage-limit && "$(field "$run" failure_class)" == usage_limit \
+   && "$err" != *"waiting"* && ! -e "$run/wait-run.txt" && "$(field "$run" resumed)" == false ]]; then
+  ok "--no-limit-wait: a limit with a short reset ends the run, no wait, no resume"
+else
+  fail_msg "--no-limit-wait (exit=$ec status=$(cat "$run/capture-status.txt" 2>/dev/null) err=$err)"
+fi
+rm -f "$DELEGATOR_STATE"/cooloff/agy--quota-n*
+
 # Grok headless denial (19 of 49 runs): steer with a prompt footer, classify, and tell the parent to resume.
 proj="$(mktemp -d "${TMPDIR:-/tmp}/hs-proj.XXXXXX")"
 WORK+=("$proj")
@@ -518,6 +543,44 @@ if [[ "$stale_class" == auth_error && "$stale_retry" == false && "$stale_last" =
   ok "grok 402: not authenticated -> auth_error with a re-login hint; logged in -> billing block"
 else
   fail_msg "grok 402 (stale=$stale_class/$stale_retry last=$stale_last billing=$(field "$run" failure_class))"
+fi
+
+# One "not authenticated" answer while grok refreshes its token is not a login problem: two in a row are.
+flap="$(mktemp -u "${TMPDIR:-/tmp}/hs-flap.XXXXXX")"; WORK+=("$flap")
+new_run
+run_cmd env PATH="$STUBS:$PATH" STUB_TRUSTED=true STUB_FIXTURE="$FIX/grok-402-login" STUB_AUTH_FLAP="$flap" \
+  "$BASH_BIN" "$SPAWN" --model "Grok 4.7" --project "$proj" --run "$run"
+if [[ -e "$flap" && "$(field "$run" failure_class)" == usage_limit && "$(cat "$run/last.md")" != *"not a billing block"* \
+   && "$(cat "$run/login-check.txt")" == *"logged in"* ]]; then
+  ok "grok 402: a single not-authenticated answer (token refresh) stays a billing block"
+else
+  fail_msg "grok login flap (class=$(field "$run" failure_class) check=$(cat "$run/login-check.txt" 2>/dev/null))"
+fi
+
+# grok inspect has a hard wall clock (a hung or TERM-ignoring inspect cannot stall the run) ...
+new_run
+probe_start=$SECONDS
+run_cmd env PATH="$STUBS:$PATH" STUB_INSPECT_SLEEP=30 STUB_INSPECT_IGNORE_TERM=1 DELEGATOR_PROBE_TIMEOUT=1 \
+  "$BASH_BIN" "$SPAWN" --model "Grok 4.7" --project "$proj" --run "$run"
+probe_secs=$((SECONDS - probe_start))
+if [[ "$ec" -eq 0 && "$probe_secs" -le 12 && "$(cat "$run/last.md")" == "VERDICT — GROK_OK"*"could not confirm trust"* ]]; then
+  ok "grok inspect: killed at its deadline, trust unknown, the run goes on"
+else
+  fail_msg "grok inspect deadline (exit=$ec secs=$probe_secs last=$(cat "$run/last.md" 2>/dev/null))"
+fi
+# ... and a cancel during it ends the spawn at once.
+new_run
+env PATH="$STUBS:$PATH" STUB_INSPECT_SLEEP=20 STUB_READY="$run/ready" "$BASH_BIN" "$SPAWN" --model "Grok 4.7" --project "$proj" --run "$run" >/dev/null 2>&1 & spawn_pid=$!
+started=0; wait_for "$run/ready.inspect" && started=1
+cancel_start=$SECONDS
+kill -TERM "$spawn_pid" 2>/dev/null || true
+wait "$spawn_pid" && probe_ec=0 || probe_ec=$?
+cancel_secs=$((SECONDS - cancel_start))
+if [[ "$started" -eq 1 && "$probe_ec" -eq 143 && "$cancel_secs" -le 4 && "$(field "$run" failure_class)" == cancelled \
+   && -z "$(ls -A "$proj" | grep delegate-brief || true)" ]]; then
+  ok "grok inspect: SIGTERM during the trust check exits 143 at once"
+else
+  fail_msg "cancel during grok inspect (started=$started exit=$probe_ec secs=$cancel_secs json=$(cat "$run/status.json" 2>/dev/null))"
 fi
 
 # Two grok runs in one project at once each keep their own prompt copy (2026-12-01 race).
@@ -566,6 +629,40 @@ if [[ "$fresh_class" == policy_refusal && "$fresh_last" == *"failure class polic
 else
   fail_msg "policy refusal (fresh=$fresh_class resume=$(field "$run" failure_class) last=$(head -c 300 "$run/last.md") err=$err)"
 fi
+
+# A retried 429, then a safety refusal that ends the turn: the final error wins (review 2026-12-18).
+# Before, the 429 made it a usage limit and the wrapper waited and resumed the refused task.
+new_run
+run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/codex-429-then-refusal" DELEGATOR_WAIT_BUFFER=0 "$BASH_BIN" "$SPAWN" --model Astra --project "$ROOT" --run "$run"
+if [[ "$ec" -ne 0 && "$(field "$run" failure_class)" == policy_refusal && "$(field "$run" retryable)" == false \
+   && "$(cat "$run/capture-status.txt")" != usage-limit && "$err" != *"waiting"* && ! -e "$run/wait-run.txt" \
+   && "$(cat "$run/last.md")" == *"failure class policy_refusal"* && -z "$(ls "$DELEGATOR_STATE/cooloff" 2>/dev/null | grep '^codex--.*\.json$' || true)" ]]; then
+  ok "codex: a retried 429, then a final refusal: policy_refusal, no cool-off, never a limit wait"
+else
+  fail_msg "429 then refusal (exit=$ec class=$(field "$run" failure_class) status=$(cat "$run/capture-status.txt" 2>/dev/null) err=$err last=$(head -c 300 "$run/last.md"))"
+fi
+terminal="$("$PYTHON" - "$ROOT/scripts" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import registry as reg
+errs = "exceeded retry limit, last status: 429 Too Many Requests; try again in 1s\nflagged for possible cybersecurity risk\n"
+print(reg.classify("no-verdict", errs, terminal="This request was flagged for possible cybersecurity risk.\n"),
+      reg.classify("no-verdict", errs, terminal="last status: 429 Too Many Requests"), reg.classify("no-verdict", errs))
+PY
+)"
+if [[ "$terminal" == "policy_refusal usage_limit usage_limit" ]]; then ok "classify: a terminal refusal outranks an earlier 429"; else fail_msg "terminal class ($terminal)"; fi
+
+# --help names every persistent trust change and how to cancel a background spawn.
+run_cmd "$BASH_BIN" "$SPAWN" --help
+if [[ "$ec" -eq 0 && "$out" == *"codex: --trust"*"Codex saves it"* && "$out" == *"grok and codex trust persists"* \
+   && "$out" == *"ignores INT"*"TERM or HUP"* && "$out" == *"--no-limit-wait never waits"* ]]; then
+  ok "--help: codex --trust persists; a background spawn ignores INT; --no-limit-wait"
+else
+  fail_msg "help ($out)"
+fi
+new_run
+run_cmd env PATH="$STUBS:$PATH" "$BASH_BIN" "$SPAWN" --model Astra --trust-project --project "$ROOT" --run "$run"
+if [[ "$ec" -eq 0 && "$err" == *"codex --trust saves trust for"* ]]; then ok "codex --trust-project says the trust is saved"; else fail_msg "codex trust notice (exit=$ec err=$err)"; fi
 
 # Cited file:line that do not resolve are flagged; real ones, bare domains and URLs are not.
 capture $'VERDICT — CITES\nSee scripts/spawn.sh:3, scripts/spawn.sh:99999, nope/missing.py:4, example.com:443 and https://example.com/a.py:7.' '' Sonnet
@@ -616,6 +713,36 @@ PY
     ok "--read-only: hand-off files ignored; other active spawns on the project are named"
   else
     fail_msg "read-only noise (handoff=$handoff_last shared=$shared_last)"
+  fi
+  # Only an untracked hand-off at the project root is spawn.sh's own: a tracked file of that name, or one
+  # in a subfolder, is a real change (review 2026-12-18).
+  mkdir -p "$gproj/docs"; printf 'x\n' >"$gproj/docs/.delegate-report-abc.md"
+  git -C "$gproj" add -A >/dev/null 2>&1; git -C "$gproj" -c user.name=t -c user.email=t@t commit -qm docs >/dev/null 2>&1 || true
+  new_run
+  run_cmd env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — TRACKED' STUB_TOUCH=docs/.delegate-report-abc.md "$BASH_BIN" "$SPAWN" --model Sonnet --project "$gproj" --run "$run" --read-only
+  tracked_last="$(cat "$run/last.md")"
+  git -C "$gproj" checkout -q -- docs
+  new_run
+  run_cmd env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — SUBDIR' STUB_TOUCH=docs/.delegate-brief-0b7e7c6e-1f2a-4c3d-9e8f-123456789abc.md "$BASH_BIN" "$SPAWN" --model Sonnet --project "$gproj" --run "$run" --read-only
+  subdir_last="$(cat "$run/last.md")"
+  rm -f "$gproj"/docs/.delegate-brief-*
+  lines="$("$PYTHON" - "$ROOT/scripts" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import runs
+u = "0b7e7c6e-1f2a-4c3d-9e8f-123456789abc"
+print([runs.handoff_line(line, prefix) for line, prefix in (
+    ("?? .delegate-report-%s.md" % u, ""), ("?? sub/.harness-subagent-brief-%s.md" % u, "sub/"),
+    (" M .delegate-report-%s.md" % u, ""), ("?? docs/.delegate-report-%s.md" % u, ""),
+    ("?? .delegate-report-abc.md", ""), ("?? .harness-subagent-notes.md", ""))])
+PY
+)"
+  if [[ "$tracked_last" == *"--read-only run changed git status"*"docs/.delegate-report-abc.md"* \
+     && "$subdir_last" == *"--read-only run changed git status"*"docs/.delegate-brief-"* \
+     && "$lines" == "[True, True, False, False, False, False]" ]]; then
+    ok "--read-only: only untracked root hand-offs with a full uuid are ignored"
+  else
+    fail_msg "read-only hand-off filter (tracked=$tracked_last subdir=$subdir_last lines=$lines)"
   fi
 else
   skip "git not on PATH (--read-only)"
@@ -711,6 +838,60 @@ else
   fail_msg "stale/gc (before=$active_before gc=$gc_out again=$gc_again after=$out status=$(cat "$dead_run/status.json"))"
 fi
 
+# Liveness wins over age: a 25-hour run whose spawn.sh lives is running. Age decides only when liveness
+# is unknown, against --timeout (24 h without one) plus the allowed slot wait plus an hour.
+gc7="$(mktemp -d "${TMPDIR:-/tmp}/hs-gc7.XXXXXX")"; WORK+=("$gc7")
+DELEGATOR_STATE="$gc7" "$PYTHON" - "$ROOT/scripts" "$$" "$live_winpid" <<'PY'
+import socket, sys, time
+sys.path.insert(0, sys.argv[1])
+import runs
+base = {"event": "start", "state": "running", "backend": "claude", "model": "m", "host": socket.gethostname(), "os": runs.os_name()}
+ago = lambda hours: runs.now_iso(time.time() - hours * 3600)  # noqa: E731
+live = dict(base, run="/r/live-25h", pid=int(sys.argv[2]), started=ago(25))
+if sys.argv[3]:
+    live["winpid"] = int(sys.argv[3])
+other = dict(base, host="elsewhere")
+rows = (live, dict(other, run="/r/queued-ok", timeout_s=60, slot_wait_max_s=3600, started=ago(1.9)),
+        dict(other, run="/r/queued-over", timeout_s=60, slot_wait_max_s=3600, started=ago(2.2)),
+        dict(other, run="/r/no-timeout-ok", started=ago(24.5)), dict(other, run="/r/no-timeout-over", started=ago(25.5)))
+for row in rows:
+    runs.append_ledger(row)
+PY
+run_cmd env DELEGATOR_STATE="$gc7" "$PYTHON" "$ROOT/scripts/runs.py" active
+active7="$out"
+run_cmd env DELEGATOR_STATE="$gc7" "$PYTHON" "$ROOT/scripts/runs.py" gc
+if [[ "$active7" == *$'\trunning\t'*"/r/live-25h"* && "$active7" == *$'\trunning\t'*"/r/queued-ok"* \
+   && "$active7" == *$'\trunning\t'*"/r/no-timeout-ok"* && "$(printf '%s\n' "$active7" | grep -c $'\tstale\t')" == 2 \
+   && "$out" == *"2 stale run(s) closed"* && "$out" != *"/r/live-25h"* ]]; then
+  ok "runs.py: a live process is never stale; unknown liveness gets timeout or 24 h, plus the slot wait"
+else
+  fail_msg "stale budget (active=$active7 gc=$out)"
+fi
+
+# Two collectors at once close a stale run once: the second waits for the first, then sees the end.
+gc8="$(mktemp -d "${TMPDIR:-/tmp}/hs-gc8.XXXXXX")"; WORK+=("$gc8")
+gc_ends="$(DELEGATOR_STATE="$gc8" "$PYTHON" - "$ROOT/scripts" <<'PY' | tail -n 1
+import os, socket, subprocess, sys, time, types
+sys.path.insert(0, sys.argv[1])
+import runs
+gone = subprocess.Popen([sys.executable, "-c", "pass"])
+gone.wait()
+runs.append_ledger({"event": "start", "state": "running", "backend": "claude", "model": "m", "host": socket.gethostname(),
+                    "os": runs.os_name(), "run": "/r/dead", "pid": gone.pid, "winpid": gone.pid, "started": runs.now_iso()})
+real, second = runs.pid_alive, []
+def slow_alive(row):  # the second collector starts after this one has seen the stale row
+    if not second:
+        second.append(subprocess.Popen([sys.executable, os.path.join(sys.argv[1], "runs.py"), "gc"], stdout=subprocess.DEVNULL))
+        time.sleep(2)
+    return real(row)
+runs.pid_alive = slow_alive
+runs.cmd_gc(types.SimpleNamespace(days=0))
+second[0].wait(60)
+print(sum(1 for line in open(runs.state_dir() / "runs.jsonl", encoding="utf-8") if '"event": "end"' in line))
+PY
+)"
+if [[ "$gc_ends" == 1 ]]; then ok "runs.py gc: concurrent collectors write one end"; else fail_msg "concurrent gc ends=$gc_ends"; fi
+
 # Lines an old harness-subagent install wrote after the move are merged on every start, once.
 legacy_home="$(mktemp -d "${TMPDIR:-/tmp}/hs-legacy.XXXXXX")"; WORK+=("$legacy_home")
 mkdir -p "$legacy_home/delegator" "$legacy_home/harness-subagent"
@@ -728,6 +909,52 @@ if [[ "$(grep -c legacy-a "$legacy_home/delegator/runs.jsonl")" == 1 && "$(grep 
   ok "rename: leftover harness-subagent ledger lines merge on start, once"
 else
   fail_msg "legacy merge ($(cat "$legacy_home/delegator/runs.jsonl"))"
+fi
+
+# A legacy run that ended after its start was merged: gc merges first and closes nothing; an end for an
+# attempt gc already closed is not imported as a second end.
+leg9="$(mktemp -d "${TMPDIR:-/tmp}/hs-leg9.XXXXXX")"; WORK+=("$leg9")
+mkdir -p "$leg9/delegator" "$leg9/harness-subagent"
+"$PYTHON" - "$leg9" "$ROOT/scripts" <<'PY'
+import json, socket, subprocess, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[2])
+import runs
+home = Path(sys.argv[1])
+gone = subprocess.Popen([sys.executable, "-c", "pass"])
+gone.wait()
+base = {"state": "running", "backend": "claude", "model": "m", "host": socket.gethostname(), "os": runs.os_name(),
+        "pid": gone.pid, "winpid": gone.pid}
+line = lambda row: json.dumps(row, ensure_ascii=False)  # noqa: E731
+late_start = line(dict(base, event="start", run="/r/L", started="2026-12-18T10:00:00+01:00"))
+late_end = line(dict(base, event="end", run="/r/L", started="2026-12-18T10:00:00+01:00", state="finished",
+                     failure_class="none", ended="2026-12-18T10:05:00+01:00"))
+gc_start = line(dict(base, event="start", run="/r/M", started="2026-12-18T11:00:00+01:00"))
+gc_end = line(dict(base, event="end", run="/r/M", started="2026-12-18T11:00:00+01:00", state="finished",
+                   failure_class="cancelled", reason="orphaned", ended="2026-12-18T12:00:00+01:00"))
+gc_late = line(dict(base, event="end", run="/r/M", started="2026-12-18T11:00:00+01:00", state="finished",
+                    failure_class="none", ended="2026-12-18T11:30:00+01:00"))
+(home / "delegator" / "runs.jsonl").write_text("\n".join((late_start, gc_start, gc_end)) + "\n", encoding="utf-8")
+(home / "harness-subagent" / "runs.jsonl").write_text("\n".join((late_start, late_end, gc_start, gc_late)) + "\n", encoding="utf-8")
+PY
+leg9_native="$leg9"; if has_bin cygpath; then leg9_native="$(cygpath -m "$leg9")"; fi
+run_cmd env -u DELEGATOR_STATE -u HARNESS_SUBAGENT_STATE LOCALAPPDATA="$leg9_native" XDG_STATE_HOME="$leg9_native" \
+  "$PYTHON" "$ROOT/scripts/runs.py" gc
+leg9_gc="$out"
+new_run
+run_cmd env -u DELEGATOR_STATE -u HARNESS_SUBAGENT_STATE LOCALAPPDATA="$leg9_native" XDG_STATE_HOME="$leg9_native" \
+  "$PYTHON" "$ROOT/scripts/runs.py" start --run "$run" --backend claude --model m --project "$ROOT"
+leg9_ends="$("$PYTHON" - "$leg9/delegator/runs.jsonl" <<'PY'
+import json, sys
+rows = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8") if line.strip()]
+ends = lambda run: [r.get("failure_class") for r in rows if r.get("event") == "end" and r.get("run") == run]  # noqa: E731
+print(ends("/r/L"), ends("/r/M"))
+PY
+)"
+if [[ "$leg9_gc" == *"0 stale run(s) closed"* && "$leg9_ends" == "['none'] ['cancelled']" ]]; then
+  ok "legacy merge: gc imports a late end first; one end per attempt"
+else
+  fail_msg "legacy late end (gc=$leg9_gc ends=$leg9_ends)"
 fi
 
 # --- supervisor: wall clock, cancellation, concurrency slots (scripts/supervise.py) ---
@@ -794,6 +1021,26 @@ if [[ "$started" -eq 1 && "$int_ec" -eq 129 && "$(field "$run" failure_class)" =
 else
   fail_msg "SIGHUP (started=$started exit=$int_ec ends=$(ends_for "$run") json=$(cat "$run/status.json" 2>/dev/null))"
 fi
+# A cancelled Muse run stops the writer, then collects its in-project report: nothing stays in the project.
+for sup in 1 0; do
+  mproj="$(mktemp -d "${TMPDIR:-/tmp}/hs-mproj.XXXXXX")"; WORK+=("$mproj")
+  new_run
+  env PATH="$STUBS:$PATH" DELEGATOR_SUPERVISE="$sup" STUB_MUSE_REPORT='VERDICT — MUSE_PARTIAL' STUB_SLEEP=20 STUB_READY="$run/ready" \
+    "$BASH_BIN" "$SPAWN" --model Wonder --project "$mproj" --run "$run" >/dev/null 2>&1 & spawn_pid=$!
+  started=0; wait_for "$run/ready" && started=1
+  sleep 0.5
+  kill -TERM "$spawn_pid" 2>/dev/null || true
+  wait "$spawn_pid" && muse_cancel_ec=0 || muse_cancel_ec=$?
+  sleep 1.5  # a writer still running would recreate the hand-off file
+  left="$(ls -A "$mproj" | tr '\n' ' ')"
+  if [[ "$started" -eq 1 && "$muse_cancel_ec" -eq 143 && -z "$left" && "$(head -n 1 "$run/last.md")" == "VERDICT — MUSE_PARTIAL" \
+     && "$(cat "$run/last.md")" == *"cancelled by SIGTERM"* && "$(field "$run" failure_class)" == cancelled \
+     && "$(head -n 1 "$run/report.md")" == "VERDICT — MUSE_PARTIAL" && "$(grep -c '/.delegate-report-' "$run/handoff.txt")" == 1 ]]; then
+    ok "cancel (supervise=$sup): Muse report collected into report.md, no hand-off left"
+  else
+    fail_msg "muse cancel supervise=$sup (started=$started exit=$muse_cancel_ec left=$left last=$(head -c 300 "$run/last.md" 2>/dev/null))"
+  fi
+done
 new_run
 run_cmd env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — ONCE' "$BASH_BIN" "$SPAWN" --model Sonnet --project "$ROOT" --run "$run"
 if [[ "$ec" -eq 0 && "$(ends_for "$run")" == 1 ]]; then ok "a normal finish writes one ledger end"; else fail_msg "normal end count ($(ends_for "$run"))"; fi
@@ -832,6 +1079,28 @@ if [[ "$ec_a" -eq 0 && "$ec_b" -eq 75 && "$(field "$slot_b" failure_class)" == s
   ok "MAX_CLAUDE=1: the second run gives up (75), the third waits for the slot (slot_wait_s recorded)"
 else
   fail_msg "slots (a=$ec_a b=$ec_b b_err=$err_b c=$ec waited=$waited c_last=$(head -c 200 "$slot_c/last.md"))"
+fi
+
+# Cancelled while queued for the slot: the time queued is slot_wait_s, not run time.
+new_run; slot_a="$run"
+env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — A' STUB_SLEEP=10 STUB_READY="$slot_a/ready" DELEGATOR_MAX_CLAUDE=1 \
+  "$BASH_BIN" "$SPAWN" --model Sonnet --project "$ROOT" --run "$slot_a" >/dev/null 2>&1 & pid_a=$!
+wait_for "$slot_a/ready" || true
+new_run; queued="$run"
+env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — Q' DELEGATOR_MAX_CLAUDE=1 DELEGATOR_SLOT_WAIT=60 \
+  "$BASH_BIN" "$SPAWN" --model Sonnet --project "$ROOT" --run "$queued" >/dev/null 2>&1 & pid_q=$!
+wait_for "$queued/slot.json" || true
+sleep 2
+kill -TERM "$pid_q" 2>/dev/null || true
+wait "$pid_q" && queued_ec=0 || queued_ec=$?
+kill -TERM "$pid_a" 2>/dev/null || true
+wait "$pid_a" || true
+queued_wait="$(field "$queued" slot_wait_s)"; queued_run="$(field "$queued" duration_s)"
+if [[ "$queued_ec" -eq 143 && "$(field "$queued" failure_class)" == cancelled && "${queued_wait%%.*}" -ge 2 \
+   && "${queued_run%%.*}" -le 2 && ! -e "$queued/claude.json" ]]; then
+  ok "cancel while queued: slot_wait_s kept, duration_s is not the queue"
+else
+  fail_msg "cancel while queued (exit=$queued_ec wait=$queued_wait duration=$queued_run json=$(cat "$queued/status.json" 2>/dev/null))"
 fi
 
 # A run queued for a slot re-checks the cool-off once it holds the slot: the run ahead of it
@@ -1028,6 +1297,31 @@ elif [[ "$cites" == "['nope/missing.py:4 (no such file)']" ]]; then
   ok "citations: URL and link targets skipped, suffix match resolves fixtures/README.md"
 else
   fail_msg "external citations ($cites)"
+fi
+
+# An explicit ./path is not matched as a bare name anywhere, and an index entry deleted from the tree is missing.
+cites="$("$PYTHON" - "$ROOT/scripts" <<'PY'
+import subprocess, sys, tempfile
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import runs
+d = Path(tempfile.mkdtemp())
+subprocess.run(["git", "init", "-q", str(d)], check=True)
+(d / "lib").mkdir()
+(d / "lib" / "foo.py").write_text("a\n" * 10, encoding="utf-8")
+(d / "lib" / "here.py").write_text("x\n" * 3, encoding="utf-8")
+(d / "top.py").write_text("x\n" * 3, encoding="utf-8")
+subprocess.run(["git", "-C", str(d), "add", "-A"], check=True)
+(d / "lib" / "foo.py").unlink()
+print(runs.bad_citations("See ./missing.py:2, lib/foo.py:7, ./here.py:2, here.py:2 and ./top.py:2.", d))
+PY
+)"
+if ! has_bin git; then
+  skip "git not on PATH (explicit citations)"
+elif [[ "$cites" == "['./missing.py:2 (no such file)', 'lib/foo.py:7 (no such file)', './here.py:2 (no such file)']" ]]; then
+  ok "citations: ./path keeps its meaning; a file deleted from the tree is missing"
+else
+  fail_msg "explicit citations ($cites)"
 fi
 
 # The CLI's stderr outranks the report's prose: a denial is not a rate limit.

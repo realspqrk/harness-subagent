@@ -6,19 +6,20 @@
 Static checks (the default) run no model turn, write nothing to the project and save no
 trust, login or scan cache: binary, version, login, agy catalog and quota, cool-offs,
 config, active runs, trust, rule files, repo state, and the pick route.py would make.
---live adds one small read-only canary per usable CLI, through spawn.sh itself.
+--live adds one small read-only canary per usable CLI, through spawn.sh itself (one model
+turn: no limit wait). It deletes only the hand-off files its own canaries recorded.
 
-Exit 0: every CLI that route.py would pick for the checked tasks is ready (static: nothing
-blocks it). 1: such a CLI is blocked, a task has no pick, or a review has no independent
-pick. 2: bad arguments. 3: the evidence for such a CLI is inconclusive.
+The picks checked are the ones route.py would make now and, while its 24 h scan cache is
+fresh, the ones it makes from that cache (what actually runs until detect --refresh).
+Exit 0: every such pick is ready (static: nothing blocks it). 1: one is blocked or absent,
+a task has no pick, or a review has no independent pick. 2: bad arguments. 3: the evidence
+for one is inconclusive, including a --live pick that no canary could test.
 """
 
 import json
 import os
 import re
 import shutil
-import signal
-import subprocess
 import sys
 import tempfile
 import time
@@ -35,6 +36,7 @@ import runs  # noqa: E402
 T_VERSION, T_LOGIN, T_INSPECT, T_GIT, T_USAGE = 20, 30, 20, 20, 30  # seconds per probe
 CANARY_TIMEOUT = 180   # spawn.sh --timeout for one canary
 CANARY_GRACE = 120     # on top, for spawn.sh's own start and finish
+CANARY_SLOT_WAIT = 60  # a canary queued behind a DELEGATOR_MAX_<CLI> cap gives up (75) well inside the deadline
 DEFAULT_TASKS = ("implement", "review", "research", "social")
 HANDOFF = (".delegate-brief-*", ".delegate-report-*", ".harness-subagent-*")
 RULE_NAMES = ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md")
@@ -95,43 +97,8 @@ def first_json(text):
         return None
 
 
-def kill_tree(proc):
-    if os.name == "nt":
-        taskkill = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "taskkill.exe")
-        try:
-            subprocess.run([taskkill, "/F", "/T", "/PID", str(proc.pid)], capture_output=True, timeout=15)
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-    else:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except OSError:
-            pass
-    try:
-        proc.kill()
-        proc.wait(timeout=5)
-    except (OSError, subprocess.TimeoutExpired):
-        pass
-
-
-def run_bounded(argv, timeout, cwd=None, env=None):
-    """Run argv with a hard wall clock. Output goes to temp files, not pipes, so a grandchild
-    that outlives a killed npm or .cmd shim cannot hold the call open. status: ok, timeout, error."""
-    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
-        extra = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
-        try:
-            proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=err, cwd=cwd, env=env, **extra)
-        except OSError as exc:
-            return {"status": "error", "code": None, "out": "", "err": str(exc)}
-        try:
-            code, status = proc.wait(timeout=timeout), "ok"
-        except subprocess.TimeoutExpired:
-            kill_tree(proc)
-            code, status = None, "timeout"
-        out.seek(0)
-        err.seek(0)
-        return {"status": status, "code": code, "out": out.read().decode("utf-8", "replace"),
-                "err": err.read().decode("utf-8", "replace")}
+# One bounded runner for every probe (registry.py): output to temp files, the tree killed at the deadline.
+run_bounded = reg.run_bounded
 
 
 # --- the project ---
@@ -451,11 +418,13 @@ def probe_cli(cli, spec, project, config, routing):
                 quota_bits.append("%s %d%%" % (short, round(low["remaining"] * 100)))
                 when = clock(low["reset"])
                 if low["remaining"] < threshold:
-                    # route.py skips only that group's models; the routed agy picks are all Gemini.
-                    add("quota", "block" if group.casefold().startswith("gemini") else "warn",
-                        "agy %s quota %d%% left (%s window), resets %s: route.py skips these models"
+                    # route.py skips only the picks that draw on this group (route.near_limit): a Gemini
+                    # block leaves agy's Claude and GPT models routable, so it does not block the CLI.
+                    # A routed pick is gated in the routing view, which only ever holds usable picks.
+                    add("quota", "warn",
+                        "agy %s quota %d%% left (%s window), resets %s: route.py skips the models in this group"
                         % (group, round(low["remaining"] * 100), low["window"], when),
-                        "agy quota %d%% left, resets %s" % (round(low["remaining"] * 100), when))
+                        "agy %s quota %d%% left, resets %s" % (short, round(low["remaining"] * 100), when))
                 elif low["remaining"] < max(0.25, 2 * threshold):
                     add("quota", "warn", "agy %s quota %d%% left (%s window, resets %s): enough for a few runs, not a fan-out"
                         % (group, round(low["remaining"] * 100), low["window"], when),
@@ -535,8 +504,10 @@ def rules_findings(cli, row, facts):
 
 # --- routing view ---
 
-def route_view(tasks, scan, config, routing, self_vendor, status, usage):
+def route_view(tasks, scan, config, routing, self_vendor, status, usage, untested=None):
+    """untested: {cli: why} for CLIs that --live could not canary; a pick on one is unproven."""
     out = []
+    untested = untested or {}
     for task_id in tasks:
         res = route.pick(task_id, "normal", self_vendor, scan=scan, config=config, routing=routing, usage=usage)
         is_review = bool(routing[1][task_id].get("review"))
@@ -567,6 +538,9 @@ def route_view(tasks, scan, config, routing, self_vendor, status, usage):
                 "fix %s (above), or pass --skip %s to route.py pick (next: %s)" % (head["cli"], head["cli"], nxt))
         elif st == "inconclusive":
             add("inconclusive", "route.py picks %s; its readiness is not proven" % entry["pick"], "see the %s row" % head["cli"])
+        elif head["cli"] in untested:
+            add("inconclusive", "route.py picks %s, but no live canary could run for it (%s)" % (entry["pick"], untested[head["cli"]]),
+                "see the %s row" % head["cli"])
         elif st == "degraded":
             add("warn", "route.py picks %s, which is degraded" % entry["pick"], "see the %s row" % head["cli"])
         if is_review:
@@ -596,21 +570,39 @@ def cached_scan():
     return None
 
 
+REFRESH = "run route.py detect --refresh"
+
+
 def stale_cache_findings(view, config, routing, self_vendor, status, usage):
-    """route.py reads its 24 h scan cache. When that cache still picks a CLI found blocked now,
-    route.py will send work to it until the cache is refreshed."""
+    """route.py picks from its 24 h scan cache, not from this check. While that cache is fresh, the
+    pick it makes is the one that runs: gate on it (absent, blocked, inconclusive, or no pick at all)
+    and say when the cache disagrees with what this check found. The routing view gates the fresh pick."""
     cache = cached_scan()
     out = []
     if not cache:
         return out
+    scanned = cache.get("scanned", "?")
     for entry in view:
         task_id = entry["task"]
         res = route.pick(task_id, "normal", self_vendor, scan=cache, config=config, routing=routing, usage=usage)
         head = res["pick"]
-        if head and status.get(head["cli"]) == "blocked" and head["cli"] != entry.get("pick_cli"):
-            out.append(finding("route-cache", "block", "route.py's cached scan (%s) still picks %s %s for %s, which is blocked now"
-                               % (cache.get("scanned", "?"), head["cli"], head["model"], task_id),
-                               "fix it, then run route.py detect --refresh"))
+        cached = "%s %s %s" % (head["cli"], head["model"], head["effort"] or "-") if head else None
+        if cached == entry.get("pick"):
+            continue  # the same pick: the routing view already judges it
+        add = lambda sev, reason: out.append(finding("route-cache", sev, reason, REFRESH))  # noqa: E731
+        if not head:
+            add("block", "route.py's cached scan (%s) has no pick for %s, while this check picks %s: route.py will"
+                " report no pick until its cache is refreshed" % (scanned, task_id, entry["pick"]))
+            continue
+        st = status.get(head["cli"], "ok")
+        what = "route.py's cached scan (%s) picks %s for %s" % (scanned, cached, task_id)
+        if st in ("blocked", "absent", "off"):
+            add("block", "%s, which is %s now (this check picks %s)" % (what, st, entry.get("pick") or "nothing"))
+        elif st == "inconclusive":
+            add("inconclusive", "%s, whose readiness is not proven (this check picks %s)" % (what, entry.get("pick") or "nothing"))
+        else:
+            add("warn", "%s; this check picks %s: the cache disagrees with the CLIs as they are now"
+                % (what, entry.get("pick") or "nothing"))
     return out
 
 
@@ -647,36 +639,53 @@ def bash_path():
     return found
 
 
-def canary_plan(cli, item, routing, config):
-    """(model, effort) for a canary, or (None, why skipped)."""
+def canary_effort(cli, model, catalog):
+    """The cheapest effort a canary of this model can run, None for no --effort flag, False when
+    the plan's catalog lacks the model."""
+    efforts = reg.allowed_efforts(cli, model)  # None: any effort; []: takes no --effort
+    available = route.catalog_efforts(cli, model, catalog)
+    if available is not None:
+        if not available:
+            return False
+        pool = [e for e in (efforts if efforts is not None else reg.HARNESSES[cli].get("efforts") or []) if e in available]
+        return route.clamp("low", pool) if pool else None
+    if efforts is None:
+        return "low"
+    return route.clamp("low", efforts) if efforts else None
+
+
+def canary_plan(cli, item, routing, config, routed=(), usage=None):
+    """(model, effort) for a canary, or (None, why skipped). The CLI's everyday model (routing.json
+    cli_defaults) when this plan can run it now; else a model route.py picks for the checked tasks
+    (routed), so a routed pick is not passed untested because the everyday model is unavailable."""
     defaults = routing[0].get("cli_defaults_parsed") or {}
     if cli == "cursor" and (config.get("clis") or {}).get("cursor", {}).get("use") is not True:
-        return None, "cursor is never routed; set use: true in config.json to test it"
-    if cli not in defaults:
-        return None, "no default model in routing.json cli_defaults"
+        return None, "cursor runs only with use: true in config.json; set it to test cursor"
     if item.get("absent") or item.get("off"):
         return None, "not available"
     blockers = [f for f in item["findings"] if f["severity"] == "block"]
     if blockers:
         return None, "skipped: %s" % blockers[0]["reason"]
-    model = defaults[cli]["model"]
-    efforts = reg.allowed_efforts(cli, model)  # None: any effort; []: takes no --effort
-    available = route.catalog_efforts(cli, model, item["row"].get("catalog"))
-    if available is not None:
-        if not available:
-            return None, "%s is not in the agy catalog" % model
-        pool = [e for e in (efforts if efforts is not None else reg.HARNESSES[cli].get("efforts") or []) if e in available]
-        effort = route.clamp("low", pool) if pool else None
-    elif efforts is None:
-        effort = "low"
-    else:
-        effort = route.clamp("low", efforts) if efforts else None
-    return (model, effort), ""
+    candidates = [defaults[cli]["model"]] if cli in defaults else []
+    candidates += [m for m in routed if m not in candidates]
+    why = "no default model in routing.json cli_defaults, and no checked task routes to %s" % cli
+    for model in candidates:
+        effort = canary_effort(cli, model, item["row"].get("catalog"))
+        if effort is False:
+            why = "%s is not in the %s catalog" % (model, cli)
+            continue
+        low = route.near_limit(cli, model, config, usage) if usage else None
+        if low:
+            why = low
+            continue
+        return (model, effort), ""
+    return None, why
 
 
 def canary_argv(bash, cli, model, effort, project, run, trust):
     argv = [bash, str(ROOT / "spawn.sh"), "--backend", cli, "--model", model, "--project", Path(project).as_posix(),
-            "--run", Path(run).as_posix(), "--read-only", "--timeout", str(CANARY_TIMEOUT), "--tag", "health"]
+            "--run", Path(run).as_posix(), "--read-only", "--timeout", str(CANARY_TIMEOUT), "--tag", "health",
+            "--no-limit-wait"]  # one model turn: report the first limit, never wait and resume
     if effort:
         argv += ["--effort", effort]
     if trust:
@@ -707,17 +716,35 @@ def first_url(text):
     return next((u for u in urls if re.search(r"(?i)bill|pay|credit|plan|usage", u)), urls[0] if urls else "")
 
 
-def classify_canary(cli, exit_code, status, last, stderr, facts, run):
+def classify_canary(cli, exit_code, status, last, stderr, facts, run, timed_out=False):
     """{verdict, reason, remedy, trust, rules} from what spawn.sh left in the run dir.
-    verdict: ready, degraded, blocked or inconclusive."""
+    verdict: ready, degraded, blocked or inconclusive. stderr: the CLI's error streams.
+    timed_out: health's own deadline killed spawn.sh."""
     def out(verdict, reason, remedy="", **extra):
         return dict({"verdict": verdict, "reason": reason, "remedy": remedy}, **extra)
     text = stderr + "\n" + last
+    deadline = " and health stopped it at its %ds deadline" % (CANARY_TIMEOUT + CANARY_GRACE) if timed_out else ""
     if not status:
-        return out("inconclusive", "spawn.sh stopped before launch (exit %s): %s" % (exit_code, clean(stderr or last, 100)),
-                   "read %s" % run)
+        return out("inconclusive", "spawn.sh stopped before launch (exit %s%s): %s"
+                   % (exit_code, deadline, clean(stderr or last, 100)), "read %s" % run)
     cls = status.get("failure_class")
+    if status.get("state") != "finished" or not cls:
+        # Still queued for a slot or running: no result, which proves nothing either way.
+        return out("inconclusive", "the canary did not finish (state %s%s)" % (status.get("state") or "?", deadline),
+                   "rerun --live; if a DELEGATOR_MAX_%s cap is full, when it frees up; read %s" % (cli.upper(), run))
     if cls == "none":
+        # A VERDICT written early does not outrank a failure that ended the run (agy: a 404 after
+        # report.md, exit 3): a refused model, a nonzero exit, or an error class in the CLI's streams.
+        hit = CATALOG_REFUSAL.search(stderr)
+        if hit:
+            return out("blocked", "the model was refused after the canary wrote its VERDICT: %s" % clean(hit.group(0), 80),
+                       "check the plan's model catalog")
+        if exit_code not in (0, None):
+            diag = reg.classify("no-verdict", stderr)
+            if diag != "no_verdict":
+                return classify_canary(cli, exit_code, dict(status, failure_class=diag), "", stderr, facts, run)
+            return out("inconclusive", "the canary wrote a VERDICT, but spawn.sh exited %s" % exit_code,
+                       "read %s/stderr.log" % run)
         if not re.search(r"(?i)VERDICT\W*OK\b", last):
             return out("degraded", "the canary answered, but not VERDICT: OK", "read %s/last.md" % run)
         result = out("ready", "canary answered")
@@ -725,13 +752,15 @@ def classify_canary(cli, exit_code, status, last, stderr, facts, run):
         quoted = rules_quoted(last, facts) if facts["rules"] else None
         if trust_warn:
             result["trust"] = "untrusted (live)" if trust_warn.group(1) == "untrusted" else "unknown (live)"
-        elif quoted:
+        elif quoted and cli in ("grok", "muse"):
+            # These two read project rules only when the folder is trusted. Codex reads AGENTS.md
+            # untrusted too, so a quote proves rule loading there, not trust (.codex/, MCP servers).
             result["trust"] = "trusted (live)"
         if facts["rules"]:
             result["rules"] = {True: "loaded (live)", False: "not loaded (live)", None: "other rules (live)"}[quoted]
             if quoted is False or trust_warn:
                 why = "ran untrusted" if trust_warn else "did not quote the project rules"
-                fix = ("trust: pass --trust-project, or name the rule files in the brief" if cli in ("grok", "muse", "codex")
+                fix = ("trust: pass --trust-project, or name the rule files in the brief" if cli in ("grok", "muse")
                        else "name AGENTS.md in the brief" if cli == "claude" else "name the rule files in the brief")
                 result.update(verdict="degraded", reason="answered, but %s: project rules not loaded" % why, remedy=fix)
         if status.get("project_changed"):
@@ -768,14 +797,49 @@ def read_file(path):
         return ""
 
 
-def run_canaries(project, probes, facts, routing, config, trust, launch=None):
-    """One canary per eligible CLI, in parallel. Returns {cli: result}. Leaves no file in the project."""
+def canary_env():
+    env = dict(os.environ)
+    try:
+        wait = int(env.get("DELEGATOR_SLOT_WAIT") or 3600)
+    except ValueError:
+        wait = 3600
+    env["DELEGATOR_SLOT_WAIT"] = str(min(wait, CANARY_SLOT_WAIT))
+    return env
+
+
+def remove_handoffs(run, project):
+    """Delete the hand-off files this canary's spawn.sh recorded in <run>/handoff.txt and left behind
+    (a killed spawn.sh cannot clean up), never by pattern: another run's live report may sit beside
+    them. Returns (removed, failed), file names."""
+    removed, failed = [], []
+    home = os.path.normcase(os.path.realpath(str(project)))
+    for raw in read_file(run / "handoff.txt").splitlines():
+        raw = raw.strip()
+        if not raw:
+            continue
+        path = Path(raw)
+        if os.path.normcase(os.path.realpath(str(path.parent))) != home or not runs.HANDOFF_NAME.fullmatch(path.name):
+            failed.append("%s (not a hand-off file in the project; left alone)" % raw)
+            continue
+        if not os.path.lexists(str(path)):
+            continue  # spawn.sh deleted it, as it should
+        try:
+            path.unlink()
+            removed.append(path.name)
+        except OSError as exc:
+            failed.append("%s (%s)" % (path.name, exc.strerror or exc))
+    return removed, failed
+
+
+def run_canaries(project, probes, facts, routing, config, trust, launch=None, routed=None, usage=None):
+    """One canary per eligible CLI, in parallel. Returns ({cli: result}, removed, failed): the hand-off
+    files health deleted for its canaries, and those it could not delete. routed: {cli: [model]}."""
     bash = bash_path()
-    launch = launch or (lambda argv, timeout: run_bounded(argv, timeout)["code"])
+    launch = launch or (lambda argv, timeout: run_bounded(argv, timeout, env=canary_env()))
     results, jobs = {}, {}
     base = Path(tempfile.mkdtemp(prefix="delegator-health-"))
     for cli, item in probes.items():
-        plan, why = canary_plan(cli, item, routing, config)
+        plan, why = canary_plan(cli, item, routing, config, (routed or {}).get(cli, ()), usage)
         if plan is None:
             results[cli] = {"verdict": "skipped", "reason": why, "remedy": ""}
             continue
@@ -786,34 +850,33 @@ def run_canaries(project, probes, facts, routing, config, trust, launch=None):
         run.mkdir()
         (run / "brief.md").write_bytes(CANARY_BRIEF.format(cli=cli).encode("utf-8"))
         jobs[cli] = (canary_argv(bash, cli, plan[0], plan[1], project, run, trust), run, plan)
-    before = set(facts["handoff"])
+    removed, failed = [], []
     with ThreadPoolExecutor(max_workers=max(1, len(jobs))) as pool:
         codes = {cli: pool.submit(launch, argv, CANARY_TIMEOUT + CANARY_GRACE) for cli, (argv, _, _) in jobs.items()}
         for cli, fut in codes.items():
             argv, run, plan = jobs[cli]
-            code = fut.result()
+            got = fut.result()  # run_bounded's result; a test launcher may return the exit code alone
+            code, timed_out = (got.get("code"), got.get("status") == "timeout") if isinstance(got, dict) else (got, False)
+            gone, stuck = remove_handoffs(run, project)
+            removed += gone
+            failed += stuck
             try:
                 status = json.loads(read_file(run / "status.json"))
             except ValueError:
                 status = None
-            res = classify_canary(cli, code, status, read_file(run / "last.md"),
-                                  read_file(run / "stderr.log"), facts, run.as_posix())
+            errors = "\n".join(read_file(run / name) for name in ("stderr.log", "provider-errors.log"))
+            res = classify_canary(cli, code, status if isinstance(status, dict) else None, read_file(run / "last.md"),
+                                  errors, facts, run.as_posix(), timed_out=timed_out)
             res.update(model=plan[0], effort=plan[1], run=run.as_posix())
             if res["verdict"] == "ready":
-                shutil.rmtree(run, ignore_errors=True)
+                shutil.rmtree(run, ignore_errors=True)  # anything else keeps its evidence
                 res["run"] = None
             results[cli] = res
-    leftovers = sorted({p.name for pattern in HANDOFF for p in project.glob(pattern) if p.is_file()} - before)
-    for name in leftovers:
-        try:
-            (project / name).unlink()
-        except OSError:
-            pass
     try:
         base.rmdir()  # only when every canary was ready
     except OSError:
         pass
-    return results, leftovers
+    return results, removed, failed
 
 
 # --- assembling the verdict ---
@@ -851,10 +914,20 @@ def check(project, live=False, trust=False, tasks=None, self_vendor=None, launch
         mine = [r for r in facts["open_runs"] if r.get("backend") == cli and time.time() - r["_epoch"] < 6 * 3600]
         if mine:
             item["row"]["quota"] += ("" if item["row"]["quota"] == "-" else ", ") + "%d running here" % len(mine)
-    canaries, leftovers = ({}, [])
+    scan = {"epoch": time.time(), "clis": {
+        cli: {"state": item["row"]["route_state"], "login": item["row"]["login"], "plan": item["row"]["plan"],
+              "catalog": item["row"]["catalog"]} for cli, item in probes.items()}}
+    buckets = probes["agy"]["row"].get("buckets")
+    usage = lambda cli: buckets if cli == "agy" else None  # noqa: E731
+    canaries, removed, failed = ({}, [], [])
     if live:
-        canaries, leftovers = run_canaries(project, probes, facts, routing, config, trust, launch)
-    status = {}
+        routed = {}  # the models route.py picks for the checked tasks, by CLI: what the canaries should prove
+        for task_id in tasks:
+            head = route.pick(task_id, "normal", self_vendor, scan=scan, config=config, routing=routing, usage=usage)["pick"]
+            if head and head["model"] not in routed.setdefault(head["cli"], []):
+                routed[head["cli"]].append(head["model"])
+        canaries, removed, failed = run_canaries(project, probes, facts, routing, config, trust, launch, routed, usage)
+    status, untested = {}, {}
     for cli, item in probes.items():
         res = canaries.get(cli)
         if res and res["verdict"] != "skipped":
@@ -872,18 +945,17 @@ def check(project, live=False, trust=False, tasks=None, self_vendor=None, launch
         elif res:
             item["row"]["live"] = "skipped"
             item["findings"].append(finding("live", "info", res["reason"], "", cli))
+            untested[cli] = res["reason"]
         status[cli] = cli_status(item, res if res and res["verdict"] != "skipped" else None)
         item["row"]["status"] = status[cli]
-    scan = {"epoch": time.time(), "clis": {
-        cli: {"state": item["row"]["route_state"], "login": item["row"]["login"], "plan": item["row"]["plan"],
-              "catalog": item["row"]["catalog"]} for cli, item in probes.items()}}
-    buckets = probes["agy"]["row"].get("buckets")
-    usage = lambda cli: buckets if cli == "agy" else None  # noqa: E731
-    view = route_view(tasks, scan, config, routing, self_vendor, status, usage)
+    view = route_view(tasks, scan, config, routing, self_vendor, status, usage, untested)
     repo = repo_findings(facts, project)
-    if leftovers:
-        repo.append(finding("handoff", "warn", "canaries left %s in the project; health deleted them" % ", ".join(leftovers),
+    if removed:
+        repo.append(finding("handoff", "warn", "canaries left %s in the project; health deleted them" % ", ".join(removed),
                             "report it: spawn.sh should delete its own hand-off files"))
+    if failed:
+        repo.append(finding("handoff", "warn", "health could not delete a canary's hand-off file: %s" % "; ".join(failed),
+                            "delete it by hand"))
     repo += stale_cache_findings(view, config, routing, self_vendor, status, usage)
     gating = [f for e in view for f in e["findings"]] + [f for f in repo if f["check"] == "route-cache"]
     code = 1 if any(f["severity"] == "block" for f in gating) else 3 if any(f["severity"] == "inconclusive" for f in gating) else 0
