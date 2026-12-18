@@ -529,27 +529,54 @@ def queued_seconds(run, ended):
     return 0.0
 
 
-def failure_decision(run, exit_code):
-    """The failure class of a run the CLI ended itself, from what it left in the run dir right now.
-    One decision for `runs.py finish` and for spawn.sh's exact-resume diagnostic (`runs.py class`),
-    so the two cannot disagree. Returns (class, capture, terminal, final, errors, text)."""
-    capture = read_text(run / "capture-status.txt").strip()
-    # The CLI's final error event (session_capture.py), apart from errors it retried before it.
-    terminal = read_text(run / "terminal-error.log")
-    final = reg.terminal_class(terminal)
-    errors = "\n".join(read_text(run / name) for name in ("stderr.log", "provider-errors.log"))
-    text = read_text(run / "stdout.md") + "\n" + errors
-    if capture == "usage-limit":
-        text += "\n" + read_text(run / "last.md")
-    # The CLI's own error streams first: a report that discusses rate limits is not one. The error
-    # that ended the run (terminal-error.log) outranks an earlier one the CLI retried.
-    cls = reg.classify(capture, errors, terminal=terminal)
-    if cls == "no_verdict" and final is None:
-        cls = reg.classify(capture, text, errors=False)
-    policy = dict(reg.FAILURE_PATTERNS)["policy_refusal"]
-    if cls == "none" and exit_code != 0 and policy.search(errors):
-        cls = "policy_refusal"  # the CLI refused mid-run; a report it left is partial
-    return cls, capture, terminal, final, errors, text
+def decide(run, exit_code, capture_exit=0, reason="", backend="", resume=False, limit_retry=False, no_limit_wait=False):
+    """registry.run_decision on what the CLI left in the run dir right now: the snapshot of its inputs.
+    spawn.sh calls it once (`runs.py decide`), after the CLI exited and before it rewrites last.md or
+    capture-status.txt; cmd_decide saves the result as decision.json."""
+    if not backend:
+        try:
+            backend = json.loads(read_text(run / "status.json")).get("backend", "")
+        except (ValueError, AttributeError):
+            backend = ""
+    return reg.run_decision({
+        "exit": exit_code, "capture_exit": capture_exit, "reason": reason, "backend": backend,
+        "resume": resume, "limit_retry": limit_retry, "no_limit_wait": no_limit_wait,
+        "capture": read_text(run / "capture-status.txt").strip(),
+        # The CLI's final error event and how its last turn ended (session_capture.py).
+        "terminal": read_text(run / "terminal-error.log"),
+        "turn_completed": read_text(run / "turn-outcome.txt").strip() == "completed",
+        "stderr": read_text(run / "stderr.log"),
+        "provider_errors": read_text(run / "provider-errors.log"),
+        "stdout": read_text(run / "stdout.md"),
+        "has_session": bool(read_text(run / "session-id").strip() and read_text(run / "session.json").strip()),
+        "login_confirmed": bool(read_text(run / "login-confirmed.txt").strip()),
+        "login_check": read_text(run / "login-check.txt"),
+    })
+
+
+def cmd_decide(args):
+    """One line for spawn.sh: class, rewrite (or -), seconds to wait before the resume (or -)."""
+    run = Path(args.run)
+    decision = decide(run, args.exit, args.capture_exit, args.reason, args.backend, args.resume,
+                      args.limit_retry, args.no_limit_wait)
+    write_json(run / "decision.json", decision)
+    print("%s\t%s\t%s" % (decision["class"], decision["rewrite"] or "-",
+                          decision["wait_seconds"] if decision["wait_eligible"] else "-"))
+    return 0
+
+
+def saved_decision(run, exit_code, reason):
+    """The decision spawn.sh saved for this launch. Without one (a spawn that ended before the CLI
+    did: no slot, a cool-off, a cancel), or when the run ended for another reason since (a cancel
+    after the decision), decide now: such a reason names the class by itself."""
+    try:
+        decision = json.loads(read_text(run / "decision.json"))
+        inputs = decision["inputs"]
+        if decision["class"] in reg.RETRYABLE and inputs["exit"] == exit_code and (inputs["reason"] or "") == reason:
+            return decision
+    except (ValueError, KeyError, TypeError):
+        pass
+    return decide(run, exit_code, reason=reason)
 
 
 def cmd_finish(args):
@@ -572,38 +599,21 @@ def cmd_finish(args):
             print(note, file=sys.stderr)
             args.reason = "slot-timeout"
         status["cooloff"] = True
-    cls, capture, terminal, final, errors, text = failure_decision(run, args.exit)
-    cls = {"timeout": "timeout", "slot-timeout": "slot_timeout", "cancelled": "cancelled", "resume-refused": "setup_error",
-           "slot-error": "setup_error", "cooloff": "usage_limit"}.get(args.reason) or cls
+    # Class, retryability, reset and its evidence are decided once (registry.run_decision); here they
+    # are recorded. What follows reads the run dir only for the wording of warnings.
+    decision = saved_decision(run, args.exit, args.reason)
+    cls, retryable, login_note = decision["class"], decision["retryable"], decision["login_note"]
+    capture = read_text(run / "capture-status.txt").strip()  # after spawn.sh's rewrite, as the parent reads it
+    terminal = read_text(run / "terminal-error.log")
+    final = reg.terminal_class(terminal)
+    errors = "\n".join(read_text(run / name) for name in ("stderr.log", "provider-errors.log"))
+    text = read_text(run / "stdout.md") + "\n" + errors
     ended = time.time()
-    reset_at, retryable = status.get("reset_at"), reg.RETRYABLE[cls]
-    login_note = ""
-    if cls == "usage_limit" and args.reason != "cooloff":
-        now = datetime.now().astimezone().replace(tzinfo=None)
-        source = reg.limit_text(text, terminal, now)
-        seconds = reg.reset_seconds(source, now)
-        # The cool-off quotes the diagnostic its reset came from, not an earlier retried 429.
-        evidence = ((reg.limit_lines(reg.terminal_text(terminal)) or reg.terminal_message(terminal))
-                    if source is terminal else reg.evidence_line(cls, text))
-        if seconds is None and read_text(run / "login-confirmed.txt").strip():
-            # Grok answered a stale login with "402 ... balance exhausted" (2026-12). spawn.sh writes
-            # login-confirmed.txt only after two completed login checks both said not authenticated.
-            cls, retryable, seconds = "auth_error", False, None
-            login = read_text(run / "login-check.txt")
-            login_note = (reg.evidence_line("auth_error", login) or "not authenticated")[:200]
-        elif seconds is None:
-            retryable = False  # Billing block or no stated reset: only the user can unblock it.
-        else:
-            reset_epoch = ended + seconds
-            reset_at = now_iso(reset_epoch)
-            set_cooloff(backend, status.get("model", ""), reset_epoch, evidence, str(run))
-    # agy states retryability itself in AGY_ERROR {"retryable": ...}.
-    agy = re.search(r'AGY_ERROR:?\s*(\{.*\})', text)
-    if agy and cls in ("provider_error", "transport_error"):
-        try:
-            retryable = bool(json.loads(agy.group(1)).get("retryable", retryable))
-        except ValueError:
-            pass
+    reset_at = status.get("reset_at")
+    if decision["reset_epoch"] is not None:
+        # A stated reset is the cool-off, whether or not spawn.sh waits for it.
+        reset_at = now_iso(decision["reset_epoch"])
+        set_cooloff(backend, status.get("model", ""), decision["reset_epoch"], decision["evidence"], str(run))
     started = status.get("started_epoch", ended)
     slot_wait = queued_seconds(run, ended)
     # duration_s is the run itself; time queued for a concurrency slot is slot_wait_s.
@@ -861,9 +871,14 @@ def main():
     finish.add_argument("--run", required=True)
     finish.add_argument("--exit", type=int, required=True)
     finish.add_argument("--reason", default="", help="supervise.json reason: timeout, slot-timeout, cancelled")
-    decide = sub.add_parser("class", help="spawn.sh only: the failure class finish would record now")
-    decide.add_argument("--run", required=True)
-    decide.add_argument("--exit", type=int, required=True)
+    dec = sub.add_parser("decide", help="spawn.sh only: decide class, reset and wait once; writes decision.json")
+    dec.add_argument("--run", required=True)
+    dec.add_argument("--exit", type=int, required=True)
+    dec.add_argument("--capture-exit", type=int, default=0, help="exit code of the session capture")
+    dec.add_argument("--reason", default="")
+    dec.add_argument("--backend", default="")
+    for name in ("--resume", "--limit-retry", "--no-limit-wait"):
+        dec.add_argument(name, action="store_true")
     left = sub.add_parser("cooloff-left", help="spawn.sh only: seconds until a cool-off ends, 0 if none")
     left.add_argument("--backend", required=True)
     left.add_argument("--model", required=True)
@@ -876,7 +891,7 @@ def main():
     args = parser.parse_args()
     handler = {"start": cmd_start, "finish": cmd_finish, "stats": cmd_stats, "loops": cmd_loops,
                "active": cmd_active, "gc": cmd_gc,
-               "class": lambda a: print(failure_decision(Path(a.run), a.exit)[0]) or 0,
+               "decide": cmd_decide,
                "cooloff-left": lambda a: print(cooloff_left(a.backend, a.model)) or 0}[args.cmd]
     sys.exit(handler(args))
 

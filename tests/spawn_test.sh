@@ -232,7 +232,10 @@ o=""
 while [[ $# -gt 0 ]]; do [[ "$1" == -o ]] && o="$2"; shift; done
 prompt="$(cat)"
 # STUB_FIXTURE replays a recorded run: events on stdout, stderr.log, exit code.
+# STUB_FIXTURE_ONCE=FILE: only on the first launch; later launches answer like a healthy codex.
+if [[ -n "${STUB_FIXTURE_ONCE-}" && -e "$STUB_FIXTURE_ONCE" ]]; then STUB_FIXTURE=""; fi
 if [[ -n "${STUB_FIXTURE-}" ]]; then
+  if [[ -n "${STUB_FIXTURE_ONCE-}" ]]; then : >"$STUB_FIXTURE_ONCE"; fi
   # last.txt: the final message codex writes to -o (a VERDICT before a failed turn).
   if [[ -f "$STUB_FIXTURE/last.txt" ]]; then cp "$STUB_FIXTURE/last.txt" "$o"; fi
   cat "$STUB_FIXTURE/events.jsonl"; cat "$STUB_FIXTURE/stderr.log" >&2; exit "$(cat "$STUB_FIXTURE/exit")"
@@ -669,6 +672,8 @@ print(int(datetime.fromisoformat(found[0]["reset_at"]).timestamp() - datetime.no
 PY
 )"
   want_cool=1; [[ "$fixture" == codex-resume-verdict-stderr-429 && "$cool_reset" -lt 7000 ]] && want_cool=0
+  # Review r6 R6-1: the 429 the CLI retried before the disk error leaves no cool-off.
+  [[ "$fixture" == codex-resume-429-then-persist-error && "$cool_reset" -ne -1 ]] && want_cool=0
   if [[ "$ec" -ne 0 && "$(cat "$run/last.md")" == *"exact resume failed"* && "$(field "$run" failure_class)" == usage_limit && "$want_cool" == 1 ]]; then
     ok "codex resume ($fixture): the exact-resume diagnostic stays; usage_limit and its cool-off are kept"
   else
@@ -676,6 +681,161 @@ PY
   fi
   rm -f "$DELEGATOR_STATE"/cooloff/codex--*
 done
+
+# --- one limit decision (review r6): runs.py decide -> decision.json ---
+
+# dfield <run> <key>: one value from decision.json, "" when missing.
+dfield() {
+  "$PYTHON" - "$1/decision.json" "$2" <<'PY'
+import json, sys
+try:
+    value = json.load(open(sys.argv[1], encoding="utf-8"))[sys.argv[2]]
+except Exception:
+    value = ""
+print("" if value is None else str(value).lower() if isinstance(value, bool) else value)
+PY
+}
+# Seconds until the codex cool-off ends, -1 when there is none.
+codex_cool_left() {
+  "$PYTHON" - "$DELEGATOR_STATE/cooloff" <<'PY'
+import json, sys
+from datetime import datetime
+from pathlib import Path
+found = [json.loads(p.read_text(encoding="utf-8")) for p in Path(sys.argv[1]).glob("codex--*.json")]
+print(int(datetime.fromisoformat(found[0]["reset_at"]).timestamp() - datetime.now().timestamp()) if found else -1)
+PY
+}
+
+# Review r6 R6-1: a failed resume with a saved VERDICT and no final error event. The cool-off's reset
+# comes from the unresolved limit on stderr alone: never from the report's prose ("retry in 10s", a
+# release date), never from a 429 the CLI got past (a completed turn, then a fatal disk error).
+while IFS='|' read -r fixture low high; do
+  new_run
+  cp "$codex_seed/session-id" "$codex_seed/session.json" "$run/"
+  run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/$fixture" "$BASH_BIN" "$SPAWN" --model Astra --project "$ROOT" --run "$run" \
+    --resume-id 0b7e7c6e-1f2a-4c3d-9e8f-123456789abc --no-limit-wait
+  left="$(codex_cool_left)"
+  want_reset=1; [[ "$low" -lt 0 && ( -n "$(field "$run" reset_at)" || "$(field "$run" retryable)" != false ) ]] && want_reset=0
+  if [[ "$ec" -ne 0 && "$left" -ge "$low" && "$left" -le "$high" && "$want_reset" == 1 && "$(cat "$run/last.md")" == *"exact resume failed"* \
+     && "$(field "$run" failure_class)" == "$(dfield "$run" class)" && "$(dfield "$run" wait_eligible)" == false ]]; then
+    ok "codex resume ($fixture): the reset is read from the unresolved limit only (cool-off left: ${left/#-1/none})"
+  else
+    fail_msg "resume $fixture (exit=$ec cool=$left want=$low..$high class=$(field "$run" failure_class) reset_at=$(field "$run" reset_at) decision=$(cat "$run/decision.json" 2>/dev/null))"
+  fi
+  rm -f "$DELEGATOR_STATE"/cooloff/codex--*
+done <<'EOF_ROWS'
+codex-resume-verdict-prose-reset|7000|7300
+codex-resume-completed-persist-error-date|-1|-1
+codex-resume-completed-retry-after|-1|-1
+EOF_ROWS
+
+# Review r6 R6-2: an explicit resume, a saved VERDICT, a 429 with a 1 s reset on stderr only, exit 1,
+# waiting enabled: the wrapper waits once and resumes the same thread, which then finishes.
+new_run
+cp "$codex_seed/session-id" "$codex_seed/session.json" "$run/"
+once="$(mktemp -u "${TMPDIR:-/tmp}/hs-once.XXXXXX")"; WORK+=("$once")
+run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/codex-resume-verdict-stderr-429-1s" STUB_FIXTURE_ONCE="$once" DELEGATOR_WAIT_BUFFER=0 \
+  "$BASH_BIN" "$SPAWN" --model Astra --project "$ROOT" --run "$run" --resume-id 0b7e7c6e-1f2a-4c3d-9e8f-123456789abc
+if [[ "$ec" -eq 0 && "$err" == *"usage limit, waiting 1s then resuming 0b7e7c6e-1f2a-4c3d-9e8f-123456789abc"* && -s "$run/wait-run.txt" \
+   && "$(head -n 1 "$run/last.md")" == "VERDICT — CODEX_OK" && "$(field "$run" failure_class)" == none \
+   && "$(dfield "$run" class)" == usage_limit && "$(dfield "$run" wait_eligible)" == true && "$(dfield "$run" rewrite)" == resume-failed ]]; then
+  ok "codex resume: a stderr-only limit with a short reset waits once and resumes the same thread"
+else
+  fail_msg "stderr-only limit on a resume (exit=$ec err=$err class=$(field "$run" failure_class) last=$(head -c 200 "$run/last.md" 2>/dev/null) decision=$(cat "$run/decision.json" 2>/dev/null))"
+fi
+rm -f "$DELEGATOR_STATE"/cooloff/codex--*
+# The same limit again on the resumed launch: a second limit stops, after exactly one resume.
+new_run
+cp "$codex_seed/session-id" "$codex_seed/session.json" "$run/"
+run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/codex-resume-verdict-stderr-429-1s" DELEGATOR_WAIT_BUFFER=0 \
+  "$BASH_BIN" "$SPAWN" --model Astra --project "$ROOT" --run "$run" --resume-id 0b7e7c6e-1f2a-4c3d-9e8f-123456789abc
+second="$(cat "$run/wait-run.txt" 2>/dev/null | tr -d '\r\n' || true)"
+if [[ "$ec" -ne 0 && "$err" == *"usage limit, waiting 1s then resuming"* && "$(field "$run" failure_class)" == usage_limit \
+   && -n "$second" && "$(dfield "$second" no_wait)" == "second limit" && ! -e "$second/wait-run.txt" ]]; then
+  ok "codex resume: the stderr-only limit again after the wait is a second limit and stops"
+else
+  fail_msg "second stderr-only limit (exit=$ec err=$err class=$(field "$run" failure_class) second=$second decision=$(cat "$second/decision.json" 2>/dev/null))"
+fi
+rm -f "$DELEGATOR_STATE"/cooloff/codex--*
+
+# Review r6 R6-3: a clock-time reset on its own line ("Try again at 18:40") stays in the evidence.
+new_run
+run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/codex-final-429-clock-line" "$BASH_BIN" "$SPAWN" --model Astra --project "$ROOT" --run "$run" --no-limit-wait
+clock_evidence="$(cat "$DELEGATOR_STATE"/cooloff/codex--*.json 2>/dev/null | "$PYTHON" -c 'import json, sys; print(json.load(sys.stdin).get("evidence", ""))' 2>/dev/null || true)"
+if [[ "$clock_evidence" == *"too many requests"*"Try again at 18:40"* && -n "$(field "$run" reset_at)" ]]; then
+  ok "codex: a clock-time reset on its own line: the cool-off evidence keeps both lines"
+else
+  fail_msg "clock-line limit evidence ($clock_evidence reset_at=$(field "$run" reset_at))"
+fi
+rm -f "$DELEGATOR_STATE"/cooloff/codex--*
+
+# The decision itself (registry.run_decision), and the split of an error stream into limits the CLI
+# got past and the limit it ended on (registry.unresolved_limit).
+decisions="$(DELEGATOR_WAIT_BUFFER=0 "$PYTHON" - "$ROOT/scripts" <<'PY'
+import sys
+from datetime import datetime
+sys.path.insert(0, sys.argv[1])
+import registry as reg
+now = datetime(2026, 9, 22, 12, 0, 0)
+def decide(**inp):
+    base = {"exit": 1, "capture": "no-verdict", "backend": "codex", "has_session": True}
+    return reg.run_decision(dict(base, **inp), now, 1000.0)
+def left(d):
+    return None if d["reset_epoch"] is None else int(d["reset_epoch"] - 1000)
+retried = "stream error: 429 Too Many Requests; retrying in 1s\n"
+checks = {
+    "retry note closes the limit": reg.unresolved_limit(retried + "Error: failed to persist session rollout") == "",
+    "a later error closes the limit": reg.unresolved_limit("HTTP 429 Too Many Requests\nRetry-After: 30\nError: disk full") == "",
+    "a named failure closes the limit": reg.unresolved_limit("HTTP 429, try again in 5s\nstream disconnected before completion") == "",
+    "final limit keeps its reset line": reg.unresolved_limit("starting\nHTTP 429: too many requests\nTry again at 18:40")
+    == "HTTP 429: too many requests\nTry again at 18:40",
+    "an error line with the reset continues the limit": reg.unresolved_limit("429 Too Many Requests\nerror: try again in 2h")
+    == "429 Too Many Requests\nerror: try again in 2h",
+    "only the limit after the retry": reg.unresolved_limit(retried + "HTTP 429: too many requests, try again in 2h")
+    == "HTTP 429: too many requests, try again in 2h",
+}
+d = decide(stderr=retried + "HTTP 429: too many requests, try again in 2h")
+checks["stderr: retried 1s, final 2h"] = (d["class"], left(d), d["wait_eligible"], d["wait_seconds"]) == ("usage_limit", 7200, True, 7200)
+d = decide(stderr=retried + "Error: failed to persist session rollout: No space left on device")
+checks["stderr: only a retried limit has no reset"] = (left(d), d["retryable"], d["wait_eligible"]) == (None, False, False)
+d = decide(stderr="HTTP 429: too many requests, try again in 30s", turn_completed=True)
+checks["a completed turn got past its 429"] = (left(d), d["wait_eligible"]) == (None, False)
+prose = "You have hit your session limit - resets in 20 minutes"
+d = decide(backend="claude", capture="usage-limit", stdout=prose)
+checks["claude: the limit message on stdout counts"] = (d["class"], left(d), d["source"], d["wait_eligible"]) == ("usage_limit", 1200, "stdout.md", True)
+d = decide(backend="codex", capture="usage-limit", stdout=prose)
+checks["codex: the last message is prose, no reset"] = (d["class"], left(d), d["wait_eligible"]) == ("usage_limit", None, False)
+d = decide(backend="claude", capture="ok", stdout="VERDICT - OK\nretry in 10s", stderr="HTTP 429, try again in 2h", resume=True)
+checks["a report is never a reset source"] = (d["class"], left(d), d["rewrite"], d["source"]) == ("usage_limit", 7200, "resume-failed", "stderr.log")
+d = decide(backend="claude", capture="ok", stdout="VERDICT - OK", stderr="HTTP 429, try again in 2h", exit=0)
+checks["a VERDICT with exit 0 is no limit"] = (d["class"], left(d), d["rewrite"]) == ("none", None, "")
+d = decide(stderr="HTTP 402 payment required\nRetry-After: 30")
+checks["billing block: no reset"] = (d["class"], left(d), d["retryable"]) == ("usage_limit", None, False)
+term = '{"message": "exceeded retry limit, last status: 429 Too Many Requests; try again in 60s"}'
+flags = {"limit_retry": "second limit", "no_limit_wait": "--no-limit-wait", "capture_exit": "session capture failed"}
+for flag, why in flags.items():
+    d = decide(terminal=term, **{flag: 2 if flag == "capture_exit" else True})
+    checks["no wait: " + why] = (d["class"], left(d), d["wait_eligible"], d["no_wait"]) == ("usage_limit", 60, False, why)
+d = decide(terminal=term, has_session=False)
+checks["no wait: no saved session"] = (left(d), d["no_wait"]) == (60, "no saved session")
+d = decide(terminal=term, capture="ok", capture_exit=2)
+checks["failed capture replaces a report, keeps the reset"] = (d["rewrite"], left(d)) == ("capture-failed", 60)
+d = decide(terminal=term, capture="usage-limit", capture_exit=2)
+checks["failed capture is added to a limit report"] = d["rewrite"] == "capture-warning"
+d = decide(terminal='{"message": "flagged for possible cybersecurity risk"}', stderr="HTTP 429, try again in 1s")
+checks["final refusal after a 429"] = (d["class"], left(d), d["wait_eligible"]) == ("policy_refusal", None, False)
+d = decide(terminal='{"message": "maximum context length exceeded"}', stderr="HTTP 429, try again in 1s")
+checks["unclassified final error after a 429"] = (d["class"], left(d)) == ("no_verdict", None)
+d = decide(terminal='{"message": "last status: 429 Too Many Requests"}', stderr="HTTP 429, try again in 1s")
+checks["final limit without a reset borrows none"] = (d["class"], left(d), d["retryable"]) == ("usage_limit", None, False)
+d = decide(terminal=term, reason="timeout")
+checks["a timeout is no limit"] = (d["class"], left(d), d["wait_eligible"]) == ("timeout", None, False)
+d = decide(stderr="HTTP 429, resets in 3 days")
+checks["reset beyond 24h: cool-off, no wait"] = (left(d), d["wait_eligible"]) == (259200, False)
+print(" ".join(name.replace(" ", "_") for name, good in checks.items() if not good) or "all-ok")
+PY
+)"
+if [[ "$decisions" == all-ok ]]; then ok "decision: one result for class, reset, evidence and wait"; else fail_msg "decision cases failed: $decisions"; fi
 
 # A retried 429, then a safety refusal that ends the turn: the final error wins (review 2026-12-18).
 # Before, the 429 made it a usage limit and the wrapper waited and resumed the refused task.

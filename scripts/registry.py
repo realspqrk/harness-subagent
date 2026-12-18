@@ -240,8 +240,7 @@ def terminal_text(terminal):
 
 def limit_lines(text):
     """The lines of one error that state the limit or its reset, joined: the evidence a cool-off quotes."""
-    keep = [line.strip() for line in text.splitlines()
-            if LIMIT.search(line) or RELATIVE.search(line) or re.search(r"(?i)retry-after|\bresets?\b", line)]
+    keep = [line.strip() for line in text.splitlines() if LIMIT.search(line) or RESET_HINT.search(line)]
     return " / ".join(keep)[:300]
 
 
@@ -285,6 +284,14 @@ RELATIVE = re.compile(r"(?i)(?:resets|try again|retry)\s+in\s+")
 # Separators stay on one line, so a following log line such as "429 Too Many Requests" is not read as a unit.
 PART = re.compile(r"(?i)[ \t,]*(?:and[ \t]+)?" + UNIT)
 UNKNOWN_PART = re.compile(r"(?i)[ \t,]*(?:and[ \t]+)?\d+[ \t]*[a-z]")
+CLOCK = re.compile(
+    r"(?i)(?:resets|try again at)\s+"
+    r"(?:(mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\s+)?"
+    r"(\d{1,2}):(\d{2})\s*(am|pm)?"
+)
+# Every form reset_seconds reads, for the evidence a cool-off quotes: "try again in 2h", "resets 3:45pm",
+# "Try again at 18:40", "Try again at 2026-12-18T18:40", "Retry-After: 30".
+RESET_HINT = re.compile(r"(?i)(?:resets|try again|retry)\s+in\s+|retry-after|\bresets?\b|\btry again at\b")
 
 
 def relative_seconds(text, pos):
@@ -324,12 +331,7 @@ def reset_seconds(text, now):
         stamp = parse_stamp(match.group(1))
         if stamp is not None:
             deltas.append((stamp - now).total_seconds())
-    clock = re.compile(
-        r"(?i)(?:resets|try again at)\s+"
-        r"(?:(mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\s+)?"
-        r"(\d{1,2}):(\d{2})\s*(am|pm)?"
-    )
-    for match in clock.finditer(text):
+    for match in CLOCK.finditer(text):
         start = match.start()
         window = text[max(0, start - 12): match.end()]
         if re.search(r"\d{4}-\d{2}-\d{2}[T ]\d{1,2}:\d{2}", window):
@@ -359,6 +361,171 @@ def limit_decision(text, now):
     if seconds > WAIT_LIMIT:
         return "stop"
     return "wait %d" % seconds
+
+
+REASON_CLASS = {"timeout": "timeout", "slot-timeout": "slot_timeout", "cancelled": "cancelled",
+                "resume-refused": "setup_error", "slot-error": "setup_error", "cooloff": "usage_limit"}
+# stdout.md of these CLIs is the model's last message (codex -o, agy's response), never a CLI message.
+PROSE_STDOUT = ("codex", "agy")
+# A line in which the CLI says it goes on by itself: the error on it (and before it) was retried.
+RETRY_NOTE = re.compile(r"(?i)\bretrying\b|\bwill retry\b|\breconnecting\b|\b(?:retry|attempt)\s+#?\d+\s*(?:/|of)\s*\d+")
+ERROR_LINE = re.compile(r"(?i)^\W*(?:error|fatal|panic(?:ked)?|exception|traceback)\b")
+
+
+def unresolved_limit(stream):
+    """The limit one error stream (stderr.log, provider-errors.log) ended on, as text: its limit lines
+    and what follows them. "" when the stream holds no limit, or only limits the CLI got past: a line
+    that announces a retry closes every limit up to it, and so does a later line that reports another
+    error (a named failure class, or a line that starts with error, fatal, panic, exception) and
+    states no reset of its own."""
+    lines = [line for line in stream.splitlines() if line.strip()]
+    start = None
+    for index, line in enumerate(lines):
+        if RETRY_NOTE.search(line):
+            start = None
+        elif LIMIT.search(line):
+            if start is None:
+                start = index
+        elif (start is not None and not RESET_HINT.search(line)
+              and (ERROR_LINE.search(line) or any(rx.search(line) for _, rx in FAILURE_PATTERNS))):
+            start = None
+    return "\n".join(lines[start:]) if start is not None else ""
+
+
+def run_decision(inp, now=None, now_epoch=None):
+    """The one decision about a finished launch: its failure class, whether a usage limit has a reset,
+    and whether spawn.sh waits and resumes. runs.py decide calls it once, after the CLI exited and
+    before spawn.sh rewrites last.md or capture-status.txt, and saves the result as decision.json.
+    spawn.sh's diagnostic rewrite, its wait guard and runs.py finish read that file. None of them
+    classifies again.
+
+    Invariants:
+     1. One snapshot. inp is read once: exit code, capture token, final error event, error streams,
+        turn outcome, session files, flags. A later rewrite of last.md or capture-status.txt changes
+        nothing here.
+     2. The final error event (terminal-error.log) decides alone: class, reset and evidence. A safety
+        refusal or an error no pattern names is never a limit, whatever the CLI retried before it.
+     3. Without a final error event, a reset comes only from the unresolved limit of an error stream
+        (unresolved_limit): never from a limit the CLI retried, never from one that another error
+        followed, never from any error of a turn that then completed.
+     4. Report prose is never a source of a reset. report.md and last.md are never read. stdout.md
+        counts only when no VERDICT was saved, the CLI prints its own messages there (not codex or
+        agy, whose stdout.md is the model's last message) and the error streams name no limit.
+     5. A limit without a reset: no wait, no cool-off, not retryable. A credit, spend or billing block
+        has no reset. A grok limit without a reset that two login checks called a login problem is
+        auth_error.
+     6. A stated reset is the cool-off, also when no wait follows (10 below).
+     7. A saved VERDICT masks no final error event and no safety refusal on a nonzero exit.
+     8. A nonzero exit on --resume-id with no limit report: the "exact resume failed" diagnostic
+        replaces the report (rewrite resume-failed) unless the run ended on a safety refusal or a
+        final limit event. The class is then read from the error streams, the VERDICT set aside.
+     9. A failed session capture replaces a report (rewrite capture-failed) or is added to a limit
+        report (capture-warning). It never removes a limit's cool-off.
+    10. wait_eligible needs all of: class usage_limit, a reset within the 24 h budget, a session capture
+        that worked, session-id and session.json, a CLI that ended by itself, no --limit-retry (a
+        second limit stops) and no --no-limit-wait. It needs neither the capture token usage-limit
+        nor a final error event: a limit on stderr alone, on an explicit resume, waits too.
+    11. A run spawn.sh or the supervisor ended (timeout, cancel, slot, cool-off, refused resume) has the
+        class of that reason: no reset, no wait.
+    """
+    if now is None:
+        now = datetime.now().astimezone().replace(tzinfo=None)
+    if now_epoch is None:
+        now_epoch = datetime.now().timestamp()
+    exit_code = inp.get("exit") or 0
+    capture = inp.get("capture") or ""
+    reason = inp.get("reason") or ""
+    backend = inp.get("backend") or ""
+    terminal = inp.get("terminal") or ""
+    stderr, provider = inp.get("stderr") or "", inp.get("provider_errors") or ""
+    errors = stderr + "\n" + provider
+    verdict = capture in ("ok", "ok-report")
+    # The CLI's own words on stdout, never a report (4).
+    cli_stdout = "" if verdict or backend in PROSE_STDOUT else (inp.get("stdout") or "")
+    final = terminal_class(terminal)
+    capture_failed = bool(inp.get("capture_exit"))
+    by_reason = REASON_CLASS.get(reason)
+
+    def class_for(token):
+        cls = classify(token, errors, terminal=terminal)
+        if cls == "no_verdict" and final is None and cli_stdout:
+            cls = classify(token, cli_stdout + "\n" + errors, errors=False)
+        if cls == "none" and exit_code != 0 and dict(FAILURE_PATTERNS)["policy_refusal"].search(errors):
+            cls = "policy_refusal"  # the CLI refused mid-run; a report it left is partial (7)
+        return cls
+
+    rewrite = ""
+    if not by_reason:
+        if capture_failed:
+            rewrite = "capture-warning" if capture == "usage-limit" else "capture-failed"
+        elif (inp.get("resume") and exit_code != 0 and capture != "usage-limit"
+              and class_for(capture) not in ("policy_refusal", "usage_limit")):
+            rewrite = "resume-failed"
+    cls = by_reason or class_for("no-verdict" if rewrite in ("capture-failed", "resume-failed") else capture)
+
+    retryable = RETRYABLE[cls]
+    seconds, evidence, source, login_note = None, "", "", ""
+    if cls == "usage_limit" and not by_reason:
+        diagnostic = ""
+        if final == "usage_limit":
+            diagnostic, source = terminal, "terminal-error.log"
+            evidence = limit_lines(terminal_text(terminal)) or terminal_message(terminal)
+        else:
+            found = [] if inp.get("turn_completed") else [
+                (name, unresolved_limit(text)) for name, text in (("stderr.log", stderr), ("provider-errors.log", provider))]
+            found = [(name, text) for name, text in found if text]
+            if found:
+                diagnostic = "\n".join(text for _, text in found)
+                source = "+".join(name for name, _ in found)
+            elif not LIMIT.search(errors) and LIMIT.search(cli_stdout):
+                diagnostic, source = cli_stdout, "stdout.md"
+            evidence = ((limit_lines(diagnostic) if found else "") or evidence_line(cls, diagnostic)
+                        or evidence_line(cls, errors) or evidence_line(cls, cli_stdout))
+        seconds = reset_seconds(diagnostic, now) if diagnostic else None
+        if seconds is None and inp.get("login_confirmed"):
+            # Grok answered a stale login with "402 ... balance exhausted" (2026-12). spawn.sh writes
+            # login-confirmed.txt only after two completed login checks both said not authenticated.
+            cls, retryable = "auth_error", False
+            login_note = (evidence_line("auth_error", inp.get("login_check") or "") or "not authenticated")[:200]
+        elif seconds is None:
+            retryable = False  # a billing block or no stated reset: only the user can unblock it (5)
+    # agy states retryability itself in AGY_ERROR {"retryable": ...}.
+    agy = re.search(r'AGY_ERROR:?\s*(\{.*\})', errors)
+    if agy and cls in ("provider_error", "transport_error"):
+        try:
+            retryable = bool(json.loads(agy.group(1)).get("retryable", retryable))
+        except (ValueError, AttributeError):
+            pass
+
+    wait_seconds, no_wait = None, ""
+    if cls != "usage_limit" or by_reason:
+        no_wait = "not a usage limit"
+    elif seconds is None:
+        no_wait = "no stated reset"
+    else:
+        wait_seconds = math.ceil(seconds) + WAIT_BUFFER
+        if wait_seconds > WAIT_LIMIT:
+            no_wait = "reset beyond the wait budget"
+        elif inp.get("limit_retry"):
+            no_wait = "second limit"
+        elif inp.get("no_limit_wait"):
+            no_wait = "--no-limit-wait"
+        elif capture_failed:
+            no_wait = "session capture failed"
+        elif reason not in ("", "exit"):
+            no_wait = "stopped: " + reason
+        elif not inp.get("has_session"):
+            no_wait = "no saved session"
+    return {
+        "class": cls, "retryable": retryable,
+        "reset_epoch": None if seconds is None or cls != "usage_limit" else now_epoch + seconds,
+        "evidence": evidence if cls == "usage_limit" else "", "source": source,
+        "wait_eligible": not no_wait, "wait_seconds": wait_seconds if not no_wait else None, "no_wait": no_wait,
+        "rewrite": rewrite, "login_note": login_note,
+        "inputs": {key: inp.get(key) for key in (
+            "exit", "capture_exit", "reason", "capture", "backend", "resume", "limit_retry", "no_limit_wait",
+            "turn_completed", "has_session", "login_confirmed")},
+    }
 
 
 def kill_tree(proc):

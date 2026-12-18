@@ -1,0 +1,2 @@
+VERDICT: OK codex
+Example config says retry in 10s

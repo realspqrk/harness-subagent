@@ -76,6 +76,8 @@ try:
         # Read stdin as bytes: locale text mode (cp1252) mojibakes UTF-8 and
         # collapses CRLF. Decode UTF-8 per record for parse only.
         (run / 'terminal-error.log').unlink(missing_ok=True)
+        # completed or failed: how the last turn ended. A completed turn got past every error before it.
+        (run / 'turn-outcome.txt').unlink(missing_ok=True)
         with (run / 'provider-errors.log').open('w', encoding='utf-8', newline='\n') as errors:
             with (run / 'events.jsonl').open('wb') as events_out:
                 for raw in sys.stdin.buffer:
@@ -141,8 +143,10 @@ try:
                         if terminal and error is not None:
                             with (run / 'terminal-error.log').open('w', encoding='utf-8', newline='\n') as final:
                                 final.write(line)
+                            (run / 'turn-outcome.txt').write_bytes(b'failed\n')
                         elif kind in ('turn.completed', 'result'):
                             (run / 'terminal-error.log').unlink(missing_ok=True)
+                            (run / 'turn-outcome.txt').write_bytes(b'failed\n' if terminal else b'completed\n')
                     except Exception as exc:
                         if parse_error is None:
                             parse_error = exc

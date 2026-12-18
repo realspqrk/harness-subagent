@@ -511,12 +511,10 @@ elif [[ "$start_ec" -ne 0 ]]; then
   echo "spawn.sh: warning: run state unavailable (runs.py start exit $start_ec); the run is not in the ledger" >&2
 fi
 FINISHED=0
-FINAL_CLASS=""   # the failure class runs.py finish recorded
 runs_finish() {
   FINISHED=1
-  FINAL_CLASS="$("$PYTHON" "$RUNS" finish --run "$RUN" --exit "$1" --reason "${2-}")" ||
+  "$PYTHON" "$RUNS" finish --run "$RUN" --exit "$1" --reason "${2-}" >/dev/null ||
     echo "spawn.sh: warning: runs.py finish failed; status.json may be incomplete" >&2
-  FINAL_CLASS="${FINAL_CLASS//$'\r'/}"
 }
 # Muse writes its report in the project (see REPORT_TARGET). Publish only a complete copy;
 # delete the source only after that.
@@ -658,7 +656,7 @@ run_cli() {
 cli_ec=0
 capture_ec=0
 CAPTURE_EC_FILE="$RUN/capture-exit.txt"
-rm -f "$CAPTURE_EC_FILE"
+rm -f "$CAPTURE_EC_FILE" "$RUN/decision.json"
 step() {  # exit code: the CLI's; codex/agy also write the event capture's to CAPTURE_EC_FILE
   case "$BACKEND" in
     claude) run_cli "$PROMPT_FILE" "$RUN/claude.json" ;;
@@ -704,29 +702,12 @@ if [[ "$handoff_failed" -eq 1 ]]; then
   blocked_capture 'report hand-off failed' "The child's report stays at $MUSE_REPORT." || true
   if [[ "$cli_ec" -eq 0 ]]; then cli_ec=2; fi
 fi
-STOPPED=0
-if [[ "$SUPERVISE_REASON" == timeout || "$SUPERVISE_REASON" == cancelled ]]; then STOPPED=1; fi
-if [[ "$capture_ec" -ne 0 ]]; then
-  if [[ "$STOPPED" -eq 0 ]] && ! grep -qx 'usage-limit' "$STATUS"; then
-    blocked_capture 'session capture failed' "$(cat "$DIAG")"
-  elif [[ "$STOPPED" -eq 0 ]]; then
-    # Keep the limit report, and say why no automatic resume follows.
-    printf '\n\nWARNING (spawn.sh): session capture failed: %s No automatic resume: the saved session id may not be the thread that ran.\n' "$(tr -d '\r' <"$DIAG")" >>"$LAST"
-    printf 'spawn.sh: session capture failed: %s\n' "$(tr -d '\r' <"$DIAG")" >&2
-  fi
-  if [[ "$cli_ec" -eq 0 ]]; then cli_ec="$capture_ec"; fi
-elif [[ "$STOPPED" -eq 0 && -n "$RESUME_ID" && "$cli_ec" -ne 0 ]] && ! grep -qx 'usage-limit' "$STATUS" \
-  && [[ ! "$("$PYTHON" "$RUNS" class --run "$RUN" --exit "$cli_ec" 2>/dev/null)" =~ ^(policy_refusal|usage_limit) ]]; then
-  # A safety refusal or a limit on a resume is not a broken resume: keep the report. The class is
-  # the one runs.py finish records (runs.py class), so the two never disagree: a saved VERDICT
-  # with a limit only on stderr is "none" there, and this diagnostic stays.
-  blocked_capture 'exact resume failed' "CLI exit $cli_ec. $(cat "$ERR") Read preserved stdout.md/events.jsonl and the prior checkpoint; no fresh-thread fallback was launched."
-fi
+if [[ "$capture_ec" -ne 0 && "$cli_ec" -eq 0 ]]; then cli_ec="$capture_ec"; fi
 # Grok answered a stale login with "402 ... balance exhausted" (2026-12). Its documented
-# login check (registry.json "auth": grok models) tells runs.py whether it was a login.
+# login check (registry.json "auth": grok models) tells the decision whether it was a login.
 # The first check after token expiry can say "not authenticated" while grok refreshes the
 # token, so it takes two completed checks in a row that both class as auth_error (not a
-# limit, not a timeout) to confirm a login problem: then login-confirmed.txt tells runs.py.
+# limit, not a timeout) to confirm a login problem: then login-confirmed.txt says so.
 if [[ "$BACKEND" == grok ]] && grep -qx 'usage-limit' "$STATUS"; then
   login_auth=0
   for login_try in 1 2; do
@@ -739,27 +720,47 @@ if [[ "$BACKEND" == grok ]] && grep -qx 'usage-limit' "$STATUS"; then
   done
   if [[ "$login_auth" -eq 2 ]]; then printf 'not authenticated in 2 of 2 completed login checks\n' >"$RUN/login-confirmed.txt"; fi
 fi
+# ONE decision about this launch (registry.py run_decision, its invariants are listed there):
+# the failure class, the limit's reset and evidence, which diagnostic replaces or extends
+# last.md, and whether to wait and resume. It is taken here, from what the CLI left, before
+# anything below rewrites last.md or capture-status.txt, and saved as decision.json. The
+# rewrite, runs.py finish and the wait guard below all read that one result; nothing
+# classifies the run again.
+decide_args=(decide --run "$RUN" --exit "$cli_ec" --capture-exit "$capture_ec" --reason "$SUPERVISE_REASON" --backend "$BACKEND")
+if [[ -n "$RESUME_ID" ]]; then decide_args+=(--resume); fi
+if [[ "$LIMIT_RETRY" -eq 1 ]]; then decide_args+=(--limit-retry); fi
+if [[ "$NO_LIMIT_WAIT" -eq 1 ]]; then decide_args+=(--no-limit-wait); fi
+D_CLASS="" D_REWRITE="-" D_WAIT="-"
+if decision="$("$PYTHON" "$RUNS" "${decide_args[@]}")"; then
+  IFS=$'\t' read -r D_CLASS D_REWRITE D_WAIT <<<"${decision//$'\r'/}" || true
+else
+  echo "spawn.sh: warning: runs.py decide failed; no diagnostic rewrite and no limit wait" >&2
+fi
+case "$D_REWRITE" in
+  capture-failed)
+    blocked_capture 'session capture failed' "$(cat "$DIAG")"
+    ;;
+  capture-warning)
+    # Keep the limit report, and say why no automatic resume follows.
+    printf '\n\nWARNING (spawn.sh): session capture failed: %s No automatic resume: the saved session id may not be the thread that ran.\n' "$(tr -d '\r' <"$DIAG")" >>"$LAST"
+    printf 'spawn.sh: session capture failed: %s\n' "$(tr -d '\r' <"$DIAG")" >&2
+    ;;
+  resume-failed)
+    # A safety refusal or a final limit event on a resume is not a broken resume: there the
+    # report stays (no rewrite). A limit on stderr alone keeps this diagnostic and its class.
+    blocked_capture 'exact resume failed' "CLI exit $cli_ec. $(cat "$ERR") Read preserved stdout.md/events.jsonl and the prior checkpoint; no fresh-thread fallback was launched."
+    ;;
+esac
 # After every blocked_capture, which rewrites last.md.
 warn_untrusted
 runs_finish "$cli_ec" "$SUPERVISE_REASON"
 # Default signal handling again: a cancel during a limit-wait sleep must not wait for the sleep.
 trap - TERM INT HUP
-# A run the supervisor stopped (timeout, cancel) never waits for a limit reset, nor does a
-# run that ended on another failure (a safety refusal after a retried 429: FINAL_CLASS), nor
-# one started with --no-limit-wait. The limit is the class runs.py recorded, backed by
-# limit evidence (capture usage-limit) or by the final error event itself: a report saved
-# before a final 429 keeps the promised wait and resume. A failed session capture (such as
-# conflicting thread ids) never resumes: the saved id may not be the thread that ran.
-limit_final=""
-if [[ -s "$RUN/terminal-error.log" ]]; then
-  limit_final="$("$PYTHON" "$REG" failure-class --terminal "$RUN/terminal-error.log" 2>/dev/null || true)"
-  limit_final="${limit_final%$'\r'}"
-fi
-if [[ "$LIMIT_RETRY" -eq 0 && "$NO_LIMIT_WAIT" -eq 0 && "$FINAL_CLASS" == usage_limit && "$capture_ec" -eq 0 \
-  && ( -z "$SUPERVISE_REASON" || "$SUPERVISE_REASON" == exit ) ]] \
-  && { grep -qx 'usage-limit' "$STATUS" || [[ "$limit_final" == usage_limit ]]; } \
-  && [[ -s "$RUN/session-id" && -s "$RUN/session.json" ]]; then
-  decision="$("$PYTHON" "$REG" limit --terminal "$RUN/terminal-error.log" "$LAST" "$STDOUT" "$ERR" "$PROVIDER_ERRORS" 2>/dev/null || true)"
+# The wait is the decision's (wait_eligible, invariant 10): a usage limit with a reset within
+# 24 hours, a session capture that worked, both session files, a CLI that ended by itself,
+# no --limit-retry (a second limit stops) and no --no-limit-wait.
+if [[ "$D_CLASS" == usage_limit && "$D_WAIT" =~ ^[0-9]+$ ]]; then
+  decision="wait $D_WAIT"
   case "$decision" in
     wait\ *)
       secs="${decision#wait }"
