@@ -36,11 +36,11 @@ You stay in your agent. It becomes the parent. For each task it picks a CLI, wri
 - **X gets its own row.** `social` sends posts, threads, trends and breaking news to Grok, the only CLI with X search tools. A headless run on 18 Dec 2026 called them; xAI documents them for its API, not for `grok -p`, and some accounts get web search only, so the brief asks the child to name the tools it used. Research keeps Grok for the same reason.
 - **"Can every agent work in this repo?"** `health.sh --project . --live` checks each CLI for login (a timeout is inconclusive, not logged out), billing blocks, quota and cool-offs, trust for that exact folder, and which rule files it should read. It then runs one short read-only canary through each usable CLI, which also shows whether Muse trusts the folder and whether each CLI loaded the project rules. It exits non-zero when a CLI the router would pick is blocked or unproven.
 - **Backtested on 1,476 real runs.** Fixes for what actually went wrong:
-  - A cancelled spawn records its end, and `runs.py gc` closes orphans.
+  - A cancelled spawn records its end, and `runs.py gc` closes stale runs.
   - A Grok "402" that is really an expired login now says to log in again.
   - Provider safety refusals get their own class.
   - A finished run directory is never reused.
-  - Queued spawns see a new cool-off at once.
+  - Queued spawns notice a new cool-off within 30 seconds while they wait.
   - The read-only warning ignores the skill's own hand-off files, and the citation warning ignores paths inside links to other repos.
 - **Loop discipline.** Fan-outs run in waves with a quota check between them. Review loops get a severity floor and stop at round 5 with the trend. Numbered "Done when" checks are answered one by one.
 - **Matrix refresh.** Five research lanes: benchmarks, vendor docs, users on X, architecture trends, and popular repos. Astra now leads design. Grok leaves long features: headless Grok stops at the first command that needs approval, so it cannot run the tests that prove a feature. Evidence is in [references/routing.md](references/routing.md).
@@ -225,7 +225,7 @@ The skill's name is `delegate`, so hosts that turn skills into slash commands, s
 - Python 3.
 - Windows: Git Bash. The parent runs `scripts/spawn.sh` through it; [SKILL.md](SKILL.md) has the invocation.
 
-`scripts/health.sh` prints one row per CLI (name, version, login, update), and `scripts/health.sh --update` runs each CLI's own updater (Muse's launcher updates itself). `scripts/health.sh --project <repo>` checks whether each CLI can take delegated work in that repo right now: login (a timeout counts as unknown, not logged out), billing, quota and cool-offs, trust for that exact folder (Grok through `grok inspect`, Muse through `--live`; Codex trust stays unknown), which rule files each CLI should read, leftover hand-off files, and the pick the route would make. It exits 1 when a CLI the route would pick is blocked, a task has no pick, or a review has no pick from another vendor, and 3 when that evidence is inconclusive. Add `--live` for one short read-only canary per usable CLI (Cursor only if you opt in). CI runs the tests on Linux, macOS, and Windows with stub CLIs; no vendor login is used.
+`scripts/health.sh` prints one row per CLI (name, version, login, update), and `scripts/health.sh --update` runs each CLI's own updater (Muse's launcher updates itself). `scripts/health.sh --project <repo>` checks whether each CLI can take delegated work in that repo right now: login (a timeout counts as unknown, not logged out), billing, quota and cool-offs, trust for that exact folder (Grok through `grok inspect`, Muse through `--live`; Codex trust stays unknown), which rule files each CLI should read, leftover hand-off files, and the pick the route would make. It exits 1 when a CLI the route would pick is blocked, a task has no pick, or a review has no pick from another vendor, and 3 when that evidence is inconclusive. Add `--live` for one short read-only canary per usable CLI (Cursor only with `use: true` in the config and `--trust-project`, because Cursor always trusts the folder). CI runs the tests on Linux, macOS, and Windows with stub CLIs; no vendor login is used.
 
 > [!TIP]
 > GitHub Copilot CLI has its own built-in `/delegate`, which sends work to a cloud agent. In Copilot, say "use Delegator" instead.

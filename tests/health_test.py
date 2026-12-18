@@ -2,6 +2,8 @@
 """health.sh --project (readiness.py): static checks against stub CLIs on PATH, and --live
 classification from fake spawn results. No vendor CLI, login or model turn is used."""
 
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -571,6 +573,11 @@ class Health(unittest.TestCase):
         odd = readiness.classify_canary("codex", 1, dict(done, failure_class="no_verdict"), "", "", facts, "R",
                                         terminal="Invalid request: maximum context length exceeded\n")
         self.assertEqual(odd["verdict"], "inconclusive")
+        # Review r3 B4: a model refusal recorded as the final error is still a refusal (blocked).
+        refused = readiness.classify_canary("agy", 3, dict(done, failure_class="no_verdict"), "", "", facts, "R",
+                                            terminal="model gemini-4-neon is not recognized as a known model\n")
+        self.assertEqual(refused["verdict"], "blocked", refused)
+        self.assertIn("refused", refused["reason"])
         # Review finding 12: an unfinished run is inconclusive with a reason, never "blocked: None".
         running = readiness.classify_canary("codex", None, {"state": "running"}, "", "", facts, "R", timed_out=True)
         self.assertEqual(running["verdict"], "inconclusive")
@@ -636,6 +643,26 @@ class Health(unittest.TestCase):
         env = dict(os.environ, **self.env)
         return subprocess.run([sys.executable, str(ROOT / "scripts" / "registry.py"), "health", *args],
                               capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=300)
+
+    def test_plain_health_fails_on_an_unknown_login(self):
+        # Review r3 B3: a configured login check that times out twice is login-unknown: plain health
+        # fails, and route.py detect stores login-unknown (routable with a warning), never ok or logged out.
+        env = dict(self.env, STUB_CODEX_LOGIN="sleep")
+        out = io.StringIO()
+        with unittest.mock.patch.dict(os.environ, env), unittest.mock.patch.object(route.reg, "T_LOGIN", 0.5):
+            with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as done:
+                route.reg.health(False)
+            scan = route.detect(refresh=True)
+            res = route.pick("implement", scan=scan, config={})
+            with contextlib.redirect_stdout(io.StringIO()) as said:
+                route.print_pick(res)
+        rows = {line.split("\t")[0]: line.split("\t") for line in out.getvalue().splitlines()}
+        self.assertEqual(rows["codex"][2], "login-unknown")
+        self.assertEqual(rows["claude"][2], "logged-in")
+        self.assertEqual(done.exception.code, 1)
+        self.assertEqual((scan["clis"]["codex"]["state"], scan["clis"]["claude"]["state"]), ("login-unknown", "ok"))
+        self.assertEqual(res["pick"]["cli"], "codex")
+        self.assertIn("WARN  the codex login check timed out", said.getvalue())
 
     def test_bad_arguments_exit_2(self):
         for args in (["--project", str(self.tmp / "nope")], ["--project", str(self.project), "--task", "nope"],

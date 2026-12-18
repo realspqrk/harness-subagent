@@ -573,7 +573,10 @@ def cmd_finish(args):
     login_note = ""
     if cls == "usage_limit" and args.reason != "cooloff":
         now = datetime.now().astimezone().replace(tzinfo=None)
-        seconds = reg.reset_seconds(reg.limit_text(text, terminal, now), now)
+        source = reg.limit_text(text, terminal, now)
+        seconds = reg.reset_seconds(source, now)
+        # The cool-off quotes the diagnostic its reset came from, not an earlier retried 429.
+        evidence = reg.terminal_message(terminal) if source is terminal else reg.evidence_line(cls, text)
         if seconds is None and read_text(run / "login-confirmed.txt").strip():
             # Grok answered a stale login with "402 ... balance exhausted" (2026-12). spawn.sh writes
             # login-confirmed.txt only after two completed login checks both said not authenticated.
@@ -585,7 +588,7 @@ def cmd_finish(args):
         else:
             reset_epoch = ended + seconds
             reset_at = now_iso(reset_epoch)
-            set_cooloff(backend, status.get("model", ""), reset_epoch, reg.evidence_line(cls, text), str(run))
+            set_cooloff(backend, status.get("model", ""), reset_epoch, evidence, str(run))
     # agy states retryability itself in AGY_ERROR {"retryable": ...}.
     agy = re.search(r'AGY_ERROR:?\s*(\{.*\})', text)
     if agy and cls in ("provider_error", "transport_error"):

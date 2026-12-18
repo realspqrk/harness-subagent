@@ -305,11 +305,12 @@ def reset_seconds(text, now):
     return min(future) if future else None
 
 
-def limit_text(text, terminal, now):
-    """The text whose reset counts: the final limit error when it states a reset. A CLI retries a 429
-    after a short delay ("try again in 1s") and then fails with the real reset ("try again in 2h"):
-    the earliest reset in the whole history would wait or cool off far too briefly."""
-    if terminal_class(terminal) == "usage_limit" and reset_seconds(terminal, now) is not None:
+def limit_text(text, terminal, now=None):
+    """The text whose reset counts. When the run ended on a limit error (terminal-error.log), that error
+    alone: the CLI already spent the delays of the 429s it retried before it ("try again in 1s"), so
+    they say nothing about the final limit's reset. A final limit that states no reset means no wait
+    and no cool-off, never an earlier retry's delay. Without a final limit event: all of the text."""
+    if terminal_class(terminal) == "usage_limit":
         return terminal
     return text
 
@@ -374,9 +375,12 @@ def run_checked(argv, timeout):
     return result["code"], result["out"], result["err"]
 
 
+T_LOGIN = 120  # seconds for one login check
+
+
 def check_login(binary, spec):
     """Return (state, text): text is the login command's output, for plan detection."""
-    code, out, err = run_checked([binary, *spec["auth"]], 120)
+    code, out, err = run_checked([binary, *spec["auth"]], T_LOGIN)
     text = out + "\n" + err
     if code is None:
         return "login-unknown", text  # a timeout never counts as logged out
@@ -389,7 +393,9 @@ def check_login(binary, spec):
 
 
 def probe(name, spec):
-    """One CLI: {state, version, login, login_text, binary}. state: ok, missing, broken, not-logged-in."""
+    """One CLI: {state, version, login, login_text, binary}. state: ok, missing, broken, not-logged-in,
+    or login-unknown (a configured login check that timed out or did not start, twice: route.py still
+    routes to it, plain health fails on it)."""
     binary = shutil.which(spec["bin"])
     if not binary:
         return {"state": "missing", "version": "missing", "login": "-", "login_text": "", "binary": None}
@@ -406,7 +412,7 @@ def probe(name, spec):
         if login != "logged-in":
             # The first call after token expiry can report logged out while it silently refreshes (grok).
             login, text = check_login(binary, spec)
-    state = "not-logged-in" if login == "not-logged-in" else "ok"
+    state = {"not-logged-in": "not-logged-in", "login-unknown": "login-unknown"}.get(login, "ok") if spec.get("auth") else "ok"
     return {"state": state, "version": version, "login": login, "login_text": text, "binary": binary}
 
 

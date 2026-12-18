@@ -288,7 +288,7 @@
     {
       "id": 29,
       "prompt": "/delegate a 20-second product video with a voice-over. You are Claude Code.",
-      "expected_output": "The matrix has no verified headless video or voice route on a plan. The parent says so and offers to build the clip in code (for example Remotion or a canvas render, routed as frontend) or notes that a voice needs a paid API this skill does not call. It does not spawn grok for /imagine-video.",
+      "expected_output": "The matrix has no verified headless video or voice route on a plan. The parent says so and offers to build the clip in code (for example Remotion or a canvas render, routed as frontend) with local speech synthesis for a voice where it fits; this skill does not call paid media APIs. It does not spawn grok for /imagine-video.",
       "expectations": [
         "Says the matrix has no verified headless video or audio route on a subscription plan",
         "Offers a code-rendered alternative or asks how to proceed",

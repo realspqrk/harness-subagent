@@ -238,10 +238,15 @@ def catalog_efforts(cli, model, catalog):
     return {e for e in suffixes if model + "-" + e in catalog}
 
 
+# Scan states a pick may use. login-unknown: the login check timed out, which proves nothing either
+# way (never a logout); the pick stands, with a WARN line that says to check the login.
+USABLE = ("ok", "login-unknown")
+
+
 def skip_reason(pick, effort, scan, config, allow, usage=None):
     cli, model = pick["cli"], pick["model"]
     row = scan["clis"].get(cli) or {"state": "missing"}
-    if row["state"] != "ok":
+    if row["state"] not in USABLE:
         return "%s %s" % (cli, row["state"])
     cli_conf = (config.get("clis") or {}).get(cli) or {}
     if cli_conf.get("use") is False:
@@ -408,11 +413,12 @@ def pick(task_id, difficulty="normal", self_vendor=None, cli_filter=None, scan=N
     chosen, skipped = [], []
     for rank, p in enumerate(picks_for(task, config, cli_filter, defaults), 1):
         row = scan["clis"].get(p["cli"]) or {}
-        available = catalog_efforts(p["cli"], p["model"], row.get("catalog")) if row.get("state") == "ok" else None
+        available = catalog_efforts(p["cli"], p["model"], row.get("catalog")) if row.get("state") in USABLE else None
         effort = choose_effort(p["cli"], p["model"], p["lo"], p["hi"], difficulty, allow, available)
         vendor = vendor_of(p["cli"], p["model"])
         option = {"rank": rank, "cli": p["cli"], "model": p["model"], "effort": effort or None, "vendor": vendor,
-                  "pick": p["text"], "why": p["why"], "native": bool(self_vendor and vendor == self_vendor)}
+                  "pick": p["text"], "why": p["why"], "native": bool(self_vendor and vendor == self_vendor),
+                  "login_unknown": row.get("state") == "login-unknown"}
         if task.get("review") and option["native"]:
             reason = "same vendor as you; a review needs another vendor"
         elif task.get("review") and vendor is None and (self_vendor or skip_vendors):
@@ -455,6 +461,9 @@ def print_pick(result):
         if head["effort"]:
             args += " --effort %s" % head["effort"]
         print("ARGS  %s --tag %s" % (args, result["task"]))
+        if head.get("login_unknown"):
+            print("WARN  the %s login check timed out at the last scan: unproven, not logged out;"
+                  " run scripts/health.sh --project <dir> before relying on it" % head["cli"])
     for o in result["next"]:
         print("NEXT  %s %s %s%s" % (o["cli"], o["model"], o["effort"] or "-", "  (native)" if o["native"] else ""))
     for o in result["skipped"]:
@@ -495,7 +504,7 @@ def init_config(scan):
         fail("%s exists; edit it instead" % path)
     clis = {}
     for name, row in scan["clis"].items():
-        entry = {"use": row["state"] == "ok"}
+        entry = {"use": row["state"] in USABLE}
         if row.get("plan"):
             entry["plan"] = row["plan"]
         clis[name] = entry

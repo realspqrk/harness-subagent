@@ -696,10 +696,17 @@ print(int(datetime.fromisoformat(at).timestamp() - datetime.now().timestamp()) i
 PY
 )"
 decision="$(DELEGATOR_WAIT_BUFFER=0 "$PYTHON" "$ROOT/scripts/registry.py" limit --terminal "$run/terminal-error.log" "$run/last.md" "$run/provider-errors.log")"
+cool_evidence="$(cat "$DELEGATOR_STATE"/cooloff/codex--*.json 2>/dev/null | "$PYTHON" -c 'import json, sys; print(json.load(sys.stdin).get("evidence", ""))' 2>/dev/null || true)"
 if [[ "$(field "$run" failure_class)" == usage_limit && "$reset_in" -ge 7000 && "$decision" == "wait 72"* ]]; then
   ok "codex: a retried 429 (1s), then a final 429 (2h): cool-off and wait use the final reset"
 else
   fail_msg "final 429 reset (class=$(field "$run" failure_class) reset_in=$reset_in decision=$decision)"
+fi
+# Review r3 L1: the cool-off quotes the diagnostic its reset came from.
+if [[ "$cool_evidence" == *"try again in 2h"* && "$cool_evidence" != *"1s"* ]]; then
+  ok "codex: the cool-off evidence is the final limit error"
+else
+  fail_msg "cool-off evidence ($cool_evidence)"
 fi
 rm -f "$DELEGATOR_STATE"/cooloff/codex--*
 
@@ -712,6 +719,27 @@ if [[ "$(field "$run" failure_class)" == provider_error && "$(head -n 1 "$run/la
 else
   fail_msg "verdict then 503 (exit=$ec class=$(field "$run" failure_class) last=$(cat "$run/last.md" 2>/dev/null))"
 fi
+
+# Review r3 B1: a VERDICT saved before a final 429 with a known reset keeps the wait and resume.
+new_run
+run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/codex-report-then-429" DELEGATOR_WAIT_BUFFER=0 "$BASH_BIN" "$SPAWN" --model Astra --project "$ROOT" --run "$run"
+if [[ "$err" == *"usage limit, waiting 1s then resuming 0b7e7c6e-1f2a-4c3d-9e8f-123456789abc"* && -s "$run/wait-run.txt" ]]; then
+  ok "codex: a report saved before a final 429 does not stop the promised wait and resume"
+else
+  fail_msg "report then 429 (exit=$ec err=$err class=$(field "$run" failure_class))"
+fi
+rm -f "$DELEGATOR_STATE"/cooloff/codex--*
+
+# Review r3 B2: a final 429 with no reset never borrows the delay of a 429 the CLI already retried.
+new_run
+run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/codex-429-then-final-429-noreset" DELEGATOR_WAIT_BUFFER=0 "$BASH_BIN" "$SPAWN" --model Astra --project "$ROOT" --run "$run"
+if [[ "$(field "$run" failure_class)" == usage_limit && "$(field "$run" retryable)" == false && "$err" != *"waiting"* \
+   && ! -e "$run/wait-run.txt" && -z "$(ls "$DELEGATOR_STATE/cooloff" 2>/dev/null | grep '^codex--.*\.json$' || true)" ]]; then
+  ok "codex: a final 429 without a reset stops: no wait, no cool-off from an earlier retried delay"
+else
+  fail_msg "final 429 without reset (class=$(field "$run" failure_class) retry=$(field "$run" retryable) err=$err)"
+fi
+rm -f "$DELEGATOR_STATE"/cooloff/codex--*
 
 # --help names every persistent trust change and how to cancel a background spawn.
 run_cmd "$BASH_BIN" "$SPAWN" --help

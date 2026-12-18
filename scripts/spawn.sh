@@ -740,9 +740,17 @@ runs_finish "$cli_ec" "$SUPERVISE_REASON"
 trap - TERM INT HUP
 # A run the supervisor stopped (timeout, cancel) never waits for a limit reset, nor does a
 # run that ended on another failure (a safety refusal after a retried 429: FINAL_CLASS), nor
-# one started with --no-limit-wait.
+# one started with --no-limit-wait. The limit is the class runs.py recorded, backed by
+# limit evidence (capture usage-limit) or by the final error event itself: a report saved
+# before a final 429 keeps the promised wait and resume.
+limit_final=""
+if [[ -s "$RUN/terminal-error.log" ]]; then
+  limit_final="$("$PYTHON" "$REG" failure-class --terminal "$RUN/terminal-error.log" 2>/dev/null || true)"
+  limit_final="${limit_final%$'\r'}"
+fi
 if [[ "$LIMIT_RETRY" -eq 0 && "$NO_LIMIT_WAIT" -eq 0 && "$FINAL_CLASS" == usage_limit \
-  && ( -z "$SUPERVISE_REASON" || "$SUPERVISE_REASON" == exit ) ]] && grep -qx 'usage-limit' "$STATUS" \
+  && ( -z "$SUPERVISE_REASON" || "$SUPERVISE_REASON" == exit ) ]] \
+  && { grep -qx 'usage-limit' "$STATUS" || [[ "$limit_final" == usage_limit ]]; } \
   && [[ -s "$RUN/session-id" && -s "$RUN/session.json" ]]; then
   decision="$("$PYTHON" "$REG" limit --terminal "$RUN/terminal-error.log" "$LAST" "$STDOUT" "$ERR" "$PROVIDER_ERRORS" 2>/dev/null || true)"
   case "$decision" in

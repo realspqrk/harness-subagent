@@ -759,6 +759,9 @@ def classify_canary(cli, exit_code, status, last, stderr, facts, run, timed_out=
                    "rerun --live; if a DELEGATOR_MAX_%s cap is full, when it frees up; read %s" % (cli.upper(), run))
     final = reg.terminal_class(terminal)
     if final == reg.UNCLASSIFIED and cls in ("none", "no_verdict"):
+        hit = CATALOG_REFUSAL.search(terminal)
+        if hit:  # no registry class for it, but a refused model is a fact, not noise to retry
+            return out("blocked", "the model was refused: %s" % clean(hit.group(0), 80), "check the plan's model catalog")
         return out("inconclusive", "the CLI ended on an error: %s" % clean(reg.terminal_message(terminal), 100),
                    "rerun --live; read %s" % run)
     if final and final != reg.UNCLASSIFIED and cls in ("none", "no_verdict"):
