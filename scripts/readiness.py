@@ -559,8 +559,8 @@ def cached_scan():
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         if time.time() - float(data.get("epoch", 0)) < route.DETECT_TTL:
-            return data
-    except (OSError, ValueError, TypeError):
+            return route.normalize_scan(data)
+    except (OSError, ValueError, TypeError, AttributeError):
         pass
     return None
 
@@ -759,7 +759,7 @@ def classify_canary(cli, exit_code, status, last, stderr, facts, run, timed_out=
                    "rerun --live; if a DELEGATOR_MAX_%s cap is full, when it frees up; read %s" % (cli.upper(), run))
     final = reg.terminal_class(terminal)
     if final == reg.UNCLASSIFIED and cls in ("none", "no_verdict"):
-        hit = CATALOG_REFUSAL.search(terminal)
+        hit = CATALOG_REFUSAL.search(reg.terminal_text(terminal))
         if hit:  # no registry class for it, but a refused model is a fact, not noise to retry
             return out("blocked", "the model was refused: %s" % clean(hit.group(0), 80), "check the plan's model catalog")
         return out("inconclusive", "the CLI ended on an error: %s" % clean(reg.terminal_message(terminal), 100),

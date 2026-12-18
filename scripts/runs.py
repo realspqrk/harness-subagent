@@ -576,7 +576,8 @@ def cmd_finish(args):
         source = reg.limit_text(text, terminal, now)
         seconds = reg.reset_seconds(source, now)
         # The cool-off quotes the diagnostic its reset came from, not an earlier retried 429.
-        evidence = reg.terminal_message(terminal) if source is terminal else reg.evidence_line(cls, text)
+        evidence = ((reg.evidence_line(cls, reg.terminal_text(terminal)) or reg.terminal_message(terminal))
+                    if source is terminal else reg.evidence_line(cls, text))
         if seconds is None and read_text(run / "login-confirmed.txt").strip():
             # Grok answered a stale login with "402 ... balance exhausted" (2026-12). spawn.sh writes
             # login-confirmed.txt only after two completed login checks both said not authenticated.

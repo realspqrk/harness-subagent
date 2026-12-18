@@ -723,10 +723,38 @@ fi
 # Review r3 B1: a VERDICT saved before a final 429 with a known reset keeps the wait and resume.
 new_run
 run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/codex-report-then-429" DELEGATOR_WAIT_BUFFER=0 "$BASH_BIN" "$SPAWN" --model Astra --project "$ROOT" --run "$run"
-if [[ "$err" == *"usage limit, waiting 1s then resuming 0b7e7c6e-1f2a-4c3d-9e8f-123456789abc"* && -s "$run/wait-run.txt" ]]; then
-  ok "codex: a report saved before a final 429 does not stop the promised wait and resume"
+# Review r4 R4-3: the resumed attempt hits the limit again: last.md reports that limit and the
+# partial VERDICT, never "exact resume failed".
+if [[ "$err" == *"usage limit, waiting 1s then resuming 0b7e7c6e-1f2a-4c3d-9e8f-123456789abc"* && -s "$run/wait-run.txt" \
+   && "$(field "$run" failure_class)" == usage_limit && "$(head -n 1 "$run/last.md")" == "VERDICT — CODEX_PARTIAL" \
+   && "$(cat "$run/last.md")" == *"after the report above was written: exceeded retry limit, last status: 429"* \
+   && "$(cat "$run/last.md")" != *"exact resume failed"* ]]; then
+  ok "codex: a report saved before a final 429 keeps the wait and resume; a second limit is reported as one"
 else
-  fail_msg "report then 429 (exit=$ec err=$err class=$(field "$run" failure_class))"
+  fail_msg "report then 429 (exit=$ec err=$err class=$(field "$run" failure_class) last=$(cat "$run/last.md" 2>/dev/null))"
+fi
+rm -f "$DELEGATOR_STATE"/cooloff/codex--*
+
+# Review r4 R4-1: a failed session capture (two thread ids) never resumes automatically; the
+# failure stays visible and the limit's cool-off stays.
+new_run
+run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/codex-conflict-then-429" DELEGATOR_WAIT_BUFFER=0 "$BASH_BIN" "$SPAWN" --model Astra --project "$ROOT" --run "$run"
+if [[ "$ec" -ne 0 && "$err" != *"waiting"* && ! -e "$run/wait-run.txt" && "$(cat "$run/last.md")" == *"session capture failed"*"conflicting identities"* \
+   && "$(field "$run" failure_class)" == usage_limit && -n "$(ls "$DELEGATOR_STATE/cooloff" 2>/dev/null | grep '^codex--.*\.json$' || true)" ]]; then
+  ok "codex: a failed session capture blocks the automatic resume; the failure and the cool-off stay"
+else
+  fail_msg "conflicting ids then 429 (exit=$ec err=$err class=$(field "$run" failure_class) last=$(cat "$run/last.md" 2>/dev/null))"
+fi
+rm -f "$DELEGATOR_STATE"/cooloff/codex--*
+
+# Review r4 R4-5: a multi-line final error: the cool-off quotes the line with the limit and reset.
+new_run
+run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/codex-final-429-multiline" "$BASH_BIN" "$SPAWN" --model Astra --project "$ROOT" --run "$run" --no-limit-wait
+multi_evidence="$(cat "$DELEGATOR_STATE"/cooloff/codex--*.json 2>/dev/null | "$PYTHON" -c 'import json, sys; print(json.load(sys.stdin).get("evidence", ""))' 2>/dev/null || true)"
+if [[ "$(field "$run" failure_class)" == usage_limit && "$multi_evidence" == *"try again in 2h"* ]]; then
+  ok "codex: a multi-line final limit error: the cool-off evidence is its limit line"
+else
+  fail_msg "multi-line limit evidence (class=$(field "$run" failure_class) evidence=$multi_evidence)"
 fi
 rm -f "$DELEGATOR_STATE"/cooloff/codex--*
 

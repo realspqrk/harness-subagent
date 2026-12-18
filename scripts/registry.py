@@ -209,6 +209,26 @@ def terminal_message(terminal):
     return line[0][:300]
 
 
+def terminal_text(terminal):
+    """The final error's diagnostic text, one field per line: a JSON object's "message" (else its string
+    values, each on its own line), a plain line as is. A pattern then cannot run from one field's key
+    into the next field ({"model": "x", "message": "Conversation not found"} is no model refusal)."""
+    out = []
+    for line in (terminal or "").splitlines():
+        try:
+            data = json.loads(line)
+        except ValueError:
+            data = None
+        if isinstance(data, dict):
+            if isinstance(data.get("message"), str):
+                out.append(data["message"])
+            else:
+                out += [v for v in data.values() if isinstance(v, str)]
+        elif line.strip():
+            out.append(line)
+    return "\n".join(out)
+
+
 def classify(capture_status, text, errors=True, terminal=""):
     """Map a finished run to one failure class. capture-status.txt stays the coarse token.
 

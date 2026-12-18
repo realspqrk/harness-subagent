@@ -578,6 +578,14 @@ class Health(unittest.TestCase):
                                             terminal="model gemini-4-neon is not recognized as a known model\n")
         self.assertEqual(refused["verdict"], "blocked", refused)
         self.assertIn("refused", refused["reason"])
+        # Review r4 R4-2: a structured error is matched field by field: "model" plus "not found" in
+        # another field is a conversation error, inconclusive, not a model refusal.
+        lost = readiness.classify_canary("agy", 3, dict(done, failure_class="no_verdict"), "", "", facts, "R",
+                                         terminal='{"model": "gemini-4-neon", "message": "Conversation not found"}\n')
+        self.assertEqual(lost["verdict"], "inconclusive", lost)
+        refused = readiness.classify_canary("agy", 3, dict(done, failure_class="no_verdict"), "", "", facts, "R",
+                                            terminal='{"message": "model gemini-4-neon is not recognized as a known model"}\n')
+        self.assertEqual(refused["verdict"], "blocked", refused)
         # Review finding 12: an unfinished run is inconclusive with a reason, never "blocked: None".
         running = readiness.classify_canary("codex", None, {"state": "running"}, "", "", facts, "R", timed_out=True)
         self.assertEqual(running["verdict"], "inconclusive")
@@ -662,6 +670,21 @@ class Health(unittest.TestCase):
         self.assertEqual(done.exception.code, 1)
         self.assertEqual((scan["clis"]["codex"]["state"], scan["clis"]["claude"]["state"]), ("login-unknown", "ok"))
         self.assertEqual(res["pick"]["cli"], "codex")
+        self.assertIn("WARN  the codex login check timed out", said.getvalue())
+
+    def test_old_cached_unknown_login_is_read_as_login_unknown(self):
+        # Review r4 R4-4: a scan cached before the login-unknown state has state ok + login login-unknown.
+        clis = {c: {"state": "ok", "login": "logged-in", "plan": None} for c in route.reg.HARNESSES}
+        clis["codex"]["login"] = "login-unknown"
+        clis["agy"]["login"] = "login-unknown"  # no login command: stays ok
+        self.write_cache(clis)
+        with unittest.mock.patch.dict(os.environ, self.env):
+            scan = route.detect()
+            res = route.pick("implement", scan=scan, config={})
+            with contextlib.redirect_stdout(io.StringIO()) as said:
+                route.print_pick(res)
+        self.assertEqual((scan["clis"]["codex"]["state"], scan["clis"]["agy"]["state"], scan["clis"]["claude"]["state"]),
+                         ("login-unknown", "ok", "ok"))
         self.assertIn("WARN  the codex login check timed out", said.getvalue())
 
     def test_bad_arguments_exit_2(self):

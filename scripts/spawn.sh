@@ -712,8 +712,9 @@ if [[ "$capture_ec" -ne 0 ]]; then
   fi
   if [[ "$cli_ec" -eq 0 ]]; then cli_ec="$capture_ec"; fi
 elif [[ "$STOPPED" -eq 0 && -n "$RESUME_ID" && "$cli_ec" -ne 0 ]] && ! grep -qx 'usage-limit' "$STATUS" \
-  && [[ "$("$PYTHON" "$REG" failure-class --terminal "$RUN/terminal-error.log" "$ERR" "$PROVIDER_ERRORS" 2>/dev/null)" != policy_refusal* ]]; then
-  # A safety refusal on a resume is not a broken resume: keep the report; runs.py classes it.
+  && [[ ! "$("$PYTHON" "$REG" failure-class --terminal "$RUN/terminal-error.log" "$ERR" "$PROVIDER_ERRORS" 2>/dev/null)" =~ ^(policy_refusal|usage_limit) ]]; then
+  # A safety refusal or a final limit on a resume is not a broken resume: keep the report;
+  # runs.py classes it.
   blocked_capture 'exact resume failed' "CLI exit $cli_ec. $(cat "$ERR") Read preserved stdout.md/events.jsonl and the prior checkpoint; no fresh-thread fallback was launched."
 fi
 # Grok answered a stale login with "402 ... balance exhausted" (2026-12). Its documented
@@ -742,13 +743,14 @@ trap - TERM INT HUP
 # run that ended on another failure (a safety refusal after a retried 429: FINAL_CLASS), nor
 # one started with --no-limit-wait. The limit is the class runs.py recorded, backed by
 # limit evidence (capture usage-limit) or by the final error event itself: a report saved
-# before a final 429 keeps the promised wait and resume.
+# before a final 429 keeps the promised wait and resume. A failed session capture (such as
+# conflicting thread ids) never resumes: the saved id may not be the thread that ran.
 limit_final=""
 if [[ -s "$RUN/terminal-error.log" ]]; then
   limit_final="$("$PYTHON" "$REG" failure-class --terminal "$RUN/terminal-error.log" 2>/dev/null || true)"
   limit_final="${limit_final%$'\r'}"
 fi
-if [[ "$LIMIT_RETRY" -eq 0 && "$NO_LIMIT_WAIT" -eq 0 && "$FINAL_CLASS" == usage_limit \
+if [[ "$LIMIT_RETRY" -eq 0 && "$NO_LIMIT_WAIT" -eq 0 && "$FINAL_CLASS" == usage_limit && "$capture_ec" -eq 0 \
   && ( -z "$SUPERVISE_REASON" || "$SUPERVISE_REASON" == exit ) ]] \
   && { grep -qx 'usage-limit' "$STATUS" || [[ "$limit_final" == usage_limit ]]; } \
   && [[ -s "$RUN/session-id" && -s "$RUN/session.json" ]]; then

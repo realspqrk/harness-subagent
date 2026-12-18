@@ -150,6 +150,16 @@ def agy_catalog():
     return ids if code == 0 and ids else None
 
 
+def normalize_scan(data):
+    """A scan cached before login-unknown was a state stored state ok with login login-unknown for a
+    login check that timed out: read that row as login-unknown (CLIs without a login check stay ok)."""
+    for name, row in (data.get("clis") or {}).items():
+        if (isinstance(row, dict) and row.get("state") == "ok" and row.get("login") == "login-unknown"
+                and (reg.HARNESSES.get(name) or {}).get("auth")):
+            row["state"] = "login-unknown"
+    return data
+
+
 def detect(refresh=False, probe=None, catalog=None):
     """Scan every CLI. Cached in the state dir for 24 hours."""
     cache = runs.state_dir() / "detect.json"
@@ -162,7 +172,7 @@ def detect(refresh=False, probe=None, catalog=None):
         try:
             data = json.loads(cache.read_text(encoding="utf-8"))
             if time.time() - float(data.get("epoch", 0)) < DETECT_TTL:
-                return data
+                return normalize_scan(data)
         except (ValueError, TypeError):
             pass
     probe = probe or reg.probe
