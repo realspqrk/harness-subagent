@@ -415,7 +415,9 @@ def run_decision(inp, now=None, now_epoch=None):
         has no reset. A grok limit without a reset that two login checks called a login problem is
         auth_error.
      6. A stated reset is the cool-off, also when no wait follows (10 below).
-     7. A saved VERDICT masks no final error event and no safety refusal on a nonzero exit.
+     7. A saved VERDICT masks no final error event, and on a nonzero exit neither a safety refusal
+        nor an unresolved limit in the error streams (3): the report stays and is partial. With
+        exit 0, or after a completed turn, the VERDICT stands.
      8. A nonzero exit on --resume-id with no limit report: the "exact resume failed" diagnostic
         replaces the report (rewrite resume-failed) unless the run ended on a safety refusal or a
         final limit event. The class is then read from the error streams, the VERDICT set aside.
@@ -462,6 +464,9 @@ def run_decision(inp, now=None, now_epoch=None):
               and class_for(capture) not in ("policy_refusal", "usage_limit")):
             rewrite = "resume-failed"
     cls = by_reason or class_for("no-verdict" if rewrite in ("capture-failed", "resume-failed") else capture)
+    if (cls == "none" and exit_code != 0 and not inp.get("turn_completed")
+            and (unresolved_limit(stderr) or unresolved_limit(provider))):
+        cls = "usage_limit"  # the report was written, then the CLI ran out of quota (7)
 
     retryable = RETRYABLE[cls]
     seconds, evidence, source, login_note = None, "", "", ""

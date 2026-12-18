@@ -325,6 +325,10 @@ if [[ -n "$conv" ]]; then
   printf '%s\n' '{"event":"result","result":{"response":"VERDICT — RESUMED","num_turns":2,"usage":{"input_tokens":10,"output_tokens":5}}}'
   exit 0
 fi
+# STUB_REPORT_FIRST: write the report the prompt names before the failure (a late quota error).
+if [[ -n "${STUB_REPORT_FIRST-}" ]]; then
+  printf 'VERDICT: OK agy\n' >"$(sed -n 's/^Write report\.md to \(.*\) before you exit\..*/\1/p' <<<"$prompt" | tail -n 1)"
+fi
 cat "$STUB_FIXTURE/events.jsonl"
 sed "s/10m46s/${STUB_RESET:-10m46s}/g" "$STUB_FIXTURE/stderr.log" >&2
 [[ -n "${STUB_READY-}" ]] && : >"$STUB_READY"
@@ -1394,6 +1398,41 @@ done
 new_run
 run_cmd env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — ONCE' "$BASH_BIN" "$SPAWN" --model Sonnet --project "$ROOT" --run "$run"
 if [[ "$ec" -eq 0 && "$(ends_for "$run")" == 1 ]]; then ok "a normal finish writes one ledger end"; else fail_msg "normal end count ($(ends_for "$run"))"; fi
+
+# Review r7 R7-1: a fresh launch writes its report, then runs out of quota (agy, known.md): the
+# unresolved limit on stderr wins over the saved VERDICT on a nonzero exit. The report stays, marked
+# partial; cool-off and wait follow the same rules as without a report.
+new_run
+run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/agy-429" STUB_REPORT_FIRST=1 "$BASH_BIN" "$SPAWN" --backend agy --model quota-r7 --project "$ROOT" --run "$run" --no-limit-wait
+if [[ "$ec" -ne 0 && "$(field "$run" failure_class)" == usage_limit && -n "$(field "$run" reset_at)" && "$(head -n 1 "$run/last.md")" == "VERDICT: OK agy" \
+   && "$(cat "$run/last.md")" == *"usage limit after the report above was written"* && -n "$(ls "$DELEGATOR_STATE/cooloff" | grep '^agy--quota-r7' || true)" ]]; then
+  ok "agy: a report saved before a stderr-only 429 on a fresh launch: usage_limit, cool-off, report kept as partial"
+else
+  fail_msg "report then stderr 429 (exit=$ec class=$(field "$run" failure_class) last=$(cat "$run/last.md" 2>/dev/null) decision=$(cat "$run/decision.json" 2>/dev/null))"
+fi
+rm -f "$DELEGATOR_STATE"/cooloff/agy--quota-r7*
+new_run
+run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/agy-429" STUB_REPORT_FIRST=1 STUB_RESET=1s DELEGATOR_WAIT_BUFFER=0 "$BASH_BIN" "$SPAWN" --backend agy --model quota-r7 --project "$ROOT" --run "$run"
+if [[ "$ec" -eq 0 && "$err" == *"waiting 1s then resuming 11111111-2222-4333-8444-555555555555"* && "$(dfield "$run" class)" == usage_limit \
+   && "$(field "$run" resumed)" == true && "$(field "$run" failure_class)" == none ]]; then
+  ok "agy: a report saved before a stderr-only 429 with a short reset: waits once and resumes"
+else
+  fail_msg "report then stderr 429, wait (exit=$ec err=$err class=$(field "$run" failure_class) decision=$(cat "$run/decision.json" 2>/dev/null))"
+fi
+rm -f "$DELEGATOR_STATE"/cooloff/agy--quota-r7*
+
+# Review r7 R7-2: CLAUDE_CODE_SKIP_PROMPT_HISTORY leaves a session that cannot resume
+# (persistence_available false): no wait; the limit end and its cool-off stay, one ledger end.
+new_run
+run_cmd env PATH="$STUBS:$PATH" STUB_OUT='You have hit your session limit · resets in 1s' CLAUDE_CODE_SKIP_PROMPT_HISTORY=1 DELEGATOR_WAIT_BUFFER=0 \
+  "$BASH_BIN" "$SPAWN" --model Haiku --project "$ROOT" --run "$run"
+if [[ "$err" != *"waiting"* && ! -e "$run/wait-run.txt" && "$(field "$run" failure_class)" == usage_limit && -n "$(field "$run" reset_at)" \
+   && "$(dfield "$run" no_wait)" == "no saved session" && "$(ends_for "$run")" == 1 && -n "$(ls "$DELEGATOR_STATE/cooloff" | grep '^claude--' || true)" ]]; then
+  ok "claude without session persistence: a limit with a short reset does not wait; cool-off and limit end stay"
+else
+  fail_msg "unresumable session wait (exit=$ec err=$err class=$(field "$run" failure_class) ends=$(ends_for "$run") decision=$(cat "$run/decision.json" 2>/dev/null))"
+fi
+rm -f "$DELEGATOR_STATE"/cooloff/claude--*
 
 # The supervisor hands argv over NUL-delimited, so agy's one-argument prompt arrives byte for byte.
 new_run 'Quote " glob *.md path /tmp/x C:\back\slash $HOME `tick` & | ; <>

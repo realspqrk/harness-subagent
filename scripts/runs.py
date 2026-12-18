@@ -548,7 +548,7 @@ def decide(run, exit_code, capture_exit=0, reason="", backend="", resume=False, 
         "stderr": read_text(run / "stderr.log"),
         "provider_errors": read_text(run / "provider-errors.log"),
         "stdout": read_text(run / "stdout.md"),
-        "has_session": bool(read_text(run / "session-id").strip() and read_text(run / "session.json").strip()),
+        "has_session": resumable(run),  # a session spawn.sh's own resume check would refuse is none
         "login_confirmed": bool(read_text(run / "login-confirmed.txt").strip()),
         "login_check": read_text(run / "login-check.txt"),
     })
@@ -638,6 +638,9 @@ def cmd_finish(args):
     if final and not by_reason and capture in ("ok", "ok-report"):
         append_warning(last, "the CLI ended on an error after the report above was written: %s. Treat the report as"
                        " partial." % reg.terminal_message(terminal))
+    elif cls == "usage_limit" and not by_reason and capture in ("ok", "ok-report"):
+        append_warning(last, "the CLI ended on a usage limit after the report above was written: %s. Treat the"
+                       " report as partial." % decision["evidence"])
     elif final == reg.UNCLASSIFIED and not by_reason:
         append_warning(last, "the CLI ended on an error: %s. Any report above is partial." % reg.terminal_message(terminal))
     if login_note:
