@@ -56,17 +56,18 @@ You stay in your agent. It becomes the parent. For each task it picks a CLI, wri
 <!-- matrix:start -->
 | Task | 1st | 2nd | 3rd | Also good |
 |---|---|---|---|---|
-| **Lookup, extraction, summary** <br><sub>`lookup`</sub> | Luna low–med `codex` | Haiku low–med `claude` | Hydrogen low–med `agy` | Ember low–med `muse` |
+| **Lookup, extraction, summary** <br><sub>`lookup`</sub> | Luna low–med `codex` | Haiku low–med `claude` | Helium low–med `agy` | Ember low–med `muse` |
 | **Web research, current facts** <br><sub>`research`</sub> | Neon high–xhigh `agy` | Astra med–high `codex` | Fable\* high–xhigh `claude` | Opus med–high `claude` · Grok 4.7 med–high `grok` |
+| **X pulse: posts, trends, breaking news, sentiment** <br><sub>`social`</sub> | Grok 4.7 med–high `grok` | Neon med–high `agy` | Astra med–high `codex` | Opus med–high `claude` |
 | **Implementation from a clear brief** <br><sub>`implement`</sub> | Astra med–high `codex` | Sonnet med–high `claude` | Neon med–high `agy` | Sol med–high `codex` |
-| **Large feature, long autonomous run** <br><sub>`feature`</sub> | Astra high–xhigh `codex` | Neon high–xhigh `agy` | Opus high–xhigh `claude` | Fable\* high–xhigh `claude` · Grok 4.7 high–xhigh `grok` |
+| **Large feature, long autonomous run** <br><sub>`feature`</sub> | Astra high–xhigh `codex` | Neon high–xhigh `agy` | Opus high–xhigh `claude` | Fable\* high–xhigh `claude` |
 | **Debugging, root cause** <br><sub>`debug`</sub> | Neon high–xhigh `agy` | Opus high–xhigh `claude` | Astra med–high `codex` | Fable\* high–xhigh `claude` · Wonder high–xhigh `muse` |
 | **Code review, second opinion** <br><sub>`review`</sub> | Opus high–xhigh `claude` | Astra med–high `codex` | Neon high–xhigh `agy` | Fable\* med–high `claude` · Sol high `codex` |
 | **Architecture, heavy decisions, plans** <br><sub>`architecture`</sub> | Astra high–xhigh `codex` | Neon high–xhigh `agy` | Opus high–xhigh `claude` | Fable\* high–xhigh `claude` · Carbon high `agy` |
 | **Refactor or migration across files** <br><sub>`refactor`</sub> | Astra med–xhigh `codex` | Sonnet high–xhigh `claude` | Neon high–xhigh `agy` | Fable\* high `claude` |
-| **Writing tests** <br><sub>`tests`</sub> | Sonnet med–high `claude` | Sol med–high `codex` | Hydrogen med–high `agy` | Opus med–high `claude` |
+| **Writing tests** <br><sub>`tests`</sub> | Sonnet med–high `claude` | Sol med–high `codex` | Helium med–high `agy` | Opus med–high `claude` |
 | **Frontend UI build** <br><sub>`frontend`</sub> | Astra med–xhigh `codex` | Opus med–high `claude` | Neon med–high `agy` | Sonnet med–high `claude` |
-| **UI/UX design and polish** <br><sub>`design`</sub> | Fable\* high–xhigh `claude` | Astra med–xhigh `codex` | Opus high–xhigh `claude` | Neon high–xhigh `agy` |
+| **UI/UX design and polish** <br><sub>`design`</sub> | Astra med–xhigh `codex` | Fable\* high–xhigh `claude` | Opus high–xhigh `claude` | Neon high–xhigh `agy` |
 | **3D in code: WebGL, three.js, games** <br><sub>`3d`</sub> | Astra high–xhigh `codex` | Fable\* xhigh `claude` | Opus high–xhigh `claude` | Carbon high `agy` · Wonder high–xhigh `muse` |
 | **Images: icons, sprites, banners, UI art** <br><sub>`image`</sub> | Neon low–med `agy` | Terra low–med `codex` | Spark low–med `muse` |  |
 | **Image edits: cutouts, restyles, variants** <br><sub>`image-edit`</sub> | Neon low–med `agy` | Terra low–med `codex` | Spark low–med `muse` |  |
@@ -101,12 +102,12 @@ One plan from each of the three big vendors:
 |---|---|---|---|
 | **Agent** | Claude Code | Codex | Antigravity (`agy`) |
 | **Usage a month, at API prices** | **≈ $4,640** of Opus 5.5 (46×) | **≈ $1,025** of GPT-6.1 Sol (10×), measured before OpenAI doubled the Pro 100 allowance | **≈ $2,580** of Gemini 4 Neon (26×) |
-| **Models** | Opus 5.5, Sonnet 5.5, Haiku 5.5; Fable up to half the weekly limit | GPT-6.3 Astra, 6.2 Sol, 6.1 Terra, 6 Luna | Gemini 4 Neon, Carbon, Hydrogen; also Claude Opus and Sonnet |
+| **Models** | Opus 5.5, Sonnet 5.5, Haiku 5.5; Fable up to half the weekly limit | GPT-6.3 Astra, 6.2 Sol, 6.1 Terra, 6 Luna | Gemini Helium, Gemini 4 Neon, Carbon, Hydrogen; also Claude Opus and Sonnet |
 | **Limits** | 5× Pro, per 5 hours and per week | no 5-hour limit; a weekly allowance | 5× AI Pro; refills every 5 hours up to a weekly cap |
 | **Images in the agent** | none | `$imagegen` (gpt-image-2); image turns use limits 3–5× faster | Nano Banana 3, transparent PNGs |
-| **First pick in** | 5 rows: review, tests, docs, copy, translation (6 with Fable allowed: design) | 14 rows (13 with Fable allowed), among them implementation, long features, architecture, frontend, computer use, security | 4 rows: research, debugging, images, image edits |
+| **First pick in** | 5 rows: review, tests, docs, copy, translation | 14 rows, among them implementation, long features, architecture, design, frontend, computer use, security | 4 rows: research, debugging, images, image edits |
 
-That is **over $8,000 of API usage a month for $300**, before the plans' own API credits, and every first pick in the matrix except 3D asset files. Delegator works with fewer plans too, even one; the matrix routes to whatever you have.
+That is **over $8,000 of API usage a month for $300**, before the plans' own API credits, and every first pick in the matrix except X and 3D asset files. Delegator works with fewer plans too, even one; the matrix routes to whatever you have.
 
 ### Why three vendors make the loop better
 
@@ -114,7 +115,7 @@ That is **over $8,000 of API usage a month for $300**, before the plans' own API
 - **Three meters, not one.** Lanes run side by side on separate quotas, and when one plan hits its window the next round goes to the next pick instead of stopping. A loop that would stall overnight on one plan keeps going.
 - **The right model per step.** The build, the review, the screenshots and the icons each go to the model that is best at it, at an effort set by difficulty.
 
-Heavy users describe the same shape: one careful session rarely runs out, while parallel agents make $100 feel small on any vendor; Pro 100 is their pick for sessions past five hours ([1](https://www.reddit.com/r/digialps/comments/1yaokdt/chatgpt_vs_claude_vs_gemini_usage_limits_straight/), [2](https://x.com/wellavelino/status/2132249617681244268), [3](https://news.ycombinator.com/item?id=50807558)). Grok Build ([X Subscription](https://docs.grok.com/x-subscription/pricing), Super at $100) and Muse Code ([every plan](https://dev.meta.ai/docs/muse-code/subscriptions) includes the 3D asset tool, from $5) route too.
+Heavy users describe the same shape: one careful session rarely runs out, while parallel agents make $100 feel small on any vendor; Pro 100 is their pick for sessions past five hours ([1](https://www.reddit.com/r/digialps/comments/1yaokdt/chatgpt_vs_claude_vs_gemini_usage_limits_straight/), [2](https://x.com/wellavelino/status/2132249617681244268), [3](https://news.ycombinator.com/item?id=50807558)). Grok Build ([X Subscription](https://docs.grok.com/x-subscription/pricing), Super at $100) and Muse Code ([every plan](https://dev.meta.ai/docs/muse-code/subscriptions) includes the 3D asset tool, from $5) route too. Grok is the only one that reads X directly (posts, threads, trends, breaking news), so it leads the `social` row and stays in research.
 
 <sub>Usage figures: [Paweł Huryn's measurement](https://x.com/PawelHuryn/status/2123650574373605874), 19–20 Nov 2026 (ChatGPT Pro: 1 Oct), each plan's monthly allowance priced at public API list rates, assuming the whole week is usable. List-price value is not finished work. Plans and prices as of 2026-12-14 from [claude.com/pricing](https://claude.com/pricing), [OpenAI's Pro plans](https://help.openai.com/en/articles/9793128-about-chatgpt-pro-plans), [Codex pricing](https://learn.chatgpt.com/docs/pricing), [Google AI plans](https://gemini.google/subscriptions/) and [Antigravity plans](https://antigravity.google/docs/plans). They change often; check before you buy.</sub>
 
@@ -182,6 +183,7 @@ The full protocol the parent follows is [SKILL.md](SKILL.md).
 - *Ask Codex with Astra, effort high, to review this branch. Then resume it to check my fixes.*
 - *Delegate the three bugs in `followup.md` in parallel.*
 - *Use Grok for the launch post copy.*
+- *`/delegate` what are people on X saying about yesterday's release? Links, please.*
 - *`/delegate` app icons and a transparent logo for the landing page.*
 - *Work through `followup.md` overnight. Delegate whatever fits.*
 
@@ -207,7 +209,7 @@ The skill's name is `delegate`, so hosts that turn skills into slash commands, s
 - Python 3.
 - Windows: Git Bash. The parent runs `scripts/spawn.sh` through it; [SKILL.md](SKILL.md) has the invocation.
 
-`scripts/health.sh` prints one row per CLI (version, login), and `scripts/health.sh --update` runs each CLI's own updater. CI runs the tests on Linux, macOS, and Windows with stub CLIs; no vendor login is used.
+`scripts/health.sh` prints one row per CLI (version, login), and `scripts/health.sh --update` runs each CLI's own updater. `scripts/health.sh --project <repo>` asks whether each CLI works as a delegation target in that repo: login (a timeout counts as unknown, not logged out), billing, quota and cool-offs, trust for that folder, which rule files each CLI will read, leftover hand-off files, and the pick the route would make. It exits 1 when a CLI the route would pick is blocked. Add `--live` for one small read-only test run per CLI. CI runs the tests on Linux, macOS, and Windows with stub CLIs; no vendor login is used.
 
 > [!TIP]
 > GitHub Copilot CLI has its own built-in `/delegate`, which sends work to a cloud agent. In Copilot, say "use Delegator" instead.

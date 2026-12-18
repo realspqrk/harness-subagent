@@ -205,6 +205,11 @@
       "open_ids": true,
       "models": [
         {
+          "id": "gemini-helium",
+          "say": ["gemini helium", "helium"],
+          "efforts": ["low", "medium", "high", "xhigh"]
+        },
+        {
           "id": "gemini-4-neon",
           "say": ["gemini 4 neon", "neon"],
           "efforts": ["low", "medium", "high", "xhigh"]

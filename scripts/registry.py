@@ -143,6 +143,7 @@ CREDIT_SRC = (
     r"|((exhausted|exceeded)[\s_:=-]+paid\s+quota)|(paid\s+quota[\s_:=-]+((has been|is)\s+)?(exhausted|exceeded))"
     r"|((^|[^\w])(http(/[\d.]+)?|http status|status([\s_-]+code)?|error)[\s:=]+402(?!\w))"
     r"|\(billing_error\)|billing\s+verification\s+failed"
+    r"|((usage|credit|account)\s+balance[\s_:=-]+((is|has been)\s+)?(exhausted|depleted|insufficient))"
 )
 CREDIT_BLOCK = re.compile("(?i)" + CREDIT_SRC)
 # Text that means "the vendor refused for quota or billing", never a report.
@@ -157,9 +158,14 @@ LIMIT = re.compile(
 )
 # Checked in this order, only when a run left no VERDICT. Classes from status.json.
 FAILURE_PATTERNS = (
+    # A vendor safety filter (codex 2026-12: "flagged for possible cybersecurity risk"). Matched on the
+    # CLI's error streams only, never on the child's prose: a security review discusses such words.
+    ("policy_refusal", re.compile(
+        r"(?i)flagged for possible [\w -]{0,40}risk|content[_ ]policy[_ ]violation"
+        r"|violat(?:es|ed|ion of) (?:our |the )?(?:usage|acceptable use) polic")),
     ("auth_error", re.compile(
         r"(?i)\bunauthenticated\b|\"error_code\"\s*:\s*401(?!\d)|\b401\b[^\n]{0,20}unauthori[sz]ed"
-        r"|not (?:logged|signed) in|please (?:log|sign) ?in|(?:login|authentication) (?:required|expired|failed)"
+        r"|not (?:logged|signed) in|not authenticated|please (?:log|sign) ?in|(?:login|authentication) (?:required|expired|failed)"
         r"|(?:oauth|access) token (?:expired|revoked|invalid)")),
     ("permission_error", re.compile(
         r"(?i)cannot ask for approval|permission required: |approval required|not permitted in headless")),
@@ -172,16 +178,20 @@ FAILURE_PATTERNS = (
 )
 RETRYABLE = {"none": False, "usage_limit": True, "auth_error": False, "permission_error": False,
              "provider_error": True, "transport_error": True, "timeout": False, "slot_timeout": True, "cancelled": False, "setup_error": False,
-             "no_verdict": False}
+             "policy_refusal": False, "no_verdict": False}
 
 
-def classify(capture_status, text):
-    """Map a finished run to one failure class. capture-status.txt stays the coarse token."""
+def classify(capture_status, text, errors=True):
+    """Map a finished run to one failure class. capture-status.txt stays the coarse token.
+
+    errors=False: text includes the child's own prose, so a policy refusal is not read from it."""
     if capture_status in ("ok", "ok-report"):
         return "none"
     if capture_status == "usage-limit" or LIMIT.search(text):
         return "usage_limit"
     for name, pattern in FAILURE_PATTERNS:
+        if name == "policy_refusal" and not errors:
+            continue
         if pattern.search(text):
             return name
     return "no_verdict"
@@ -360,8 +370,18 @@ def main():
     evi.add_argument("--prose", help="the child's own output: evidence only if the error streams show no other failure")
     evi.add_argument("files", nargs="*")
 
+    fcl = sub.add_parser("failure-class", help="class of the CLI's own error streams (stderr, error events)")
+    fcl.add_argument("files", nargs="*")
+
     hea = sub.add_parser("health")
     hea.add_argument("--update", action="store_true")
+    # Per-project readiness (readiness.py): do the CLIs work as delegation targets here?
+    hea.add_argument("--project")
+    hea.add_argument("--live", action="store_true")
+    hea.add_argument("--trust-project", action="store_true")
+    hea.add_argument("--task", action="append", default=[])
+    hea.add_argument("--self", dest="self_vendor")
+    hea.add_argument("--json", action="store_true")
 
     args = parser.parse_args()
     if args.cmd == "resolve":
@@ -401,7 +421,18 @@ def main():
             if LIMIT.search(text):
                 print(name)
         return
+    if args.cmd == "failure-class":
+        print(classify("no-verdict", "\n".join(Path(name).read_text(encoding="utf-8", errors="replace")
+                                                for name in args.files if Path(name).is_file())))
+        return
     if args.cmd == "health":
+        if args.project is None and (args.live or args.trust_project or args.task or args.self_vendor or args.json):
+            die("health: --live, --trust-project, --task, --self and --json need --project")
+        if args.project is not None:
+            if args.update:
+                die("health: run --update on its own, without --project")
+            import readiness
+            raise SystemExit(readiness.run(args))
         health(args.update)
 
 

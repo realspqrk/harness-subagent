@@ -42,6 +42,8 @@ Muse Ember|muse muse-ember-1.1
 Ember 1.0|muse muse-ember-1.0
 Muse Ember 1.0|muse muse-ember-1.0
 Neon|agy gemini-4-neon
+Helium|agy gemini-helium
+Gemini Helium|agy gemini-helium
 Gemini 4 Hydrogen|agy gemini-4-hydrogen
 Argon|agy gemini-4-argon
 Carbon|agy gemini-4-carbon
@@ -51,8 +53,10 @@ EOF
 if ! "$PYTHON" "$REG" check-effort --backend agy --model gemini-4-argon --effort xhigh >/dev/null 2>&1 \
   && ! "$PYTHON" "$REG" check-effort --backend agy --model gemini-4-carbon --effort xhigh >/dev/null 2>&1 \
   && "$PYTHON" "$REG" check-effort --backend agy --model gemini-4-carbon --effort high >/dev/null 2>&1 \
-  && "$PYTHON" "$REG" check-effort --backend agy --model gemini-4-hydrogen --effort xhigh >/dev/null 2>&1; then
-  ok "agy: Argon and Carbon refuse xhigh, Hydrogen takes it"
+  && "$PYTHON" "$REG" check-effort --backend agy --model gemini-4-hydrogen --effort xhigh >/dev/null 2>&1 \
+  && "$PYTHON" "$REG" check-effort --backend agy --model gemini-helium --effort xhigh >/dev/null 2>&1 \
+  && ! "$PYTHON" "$REG" check-effort --backend agy --model gemini-helium --effort max >/dev/null 2>&1; then
+  ok "agy: Argon and Carbon refuse xhigh, Hydrogen and Helium take it, Helium refuses max"
 else
   fail_msg "agy per-model efforts"
 fi
@@ -147,10 +151,17 @@ run_cmd "$BASH_BIN" "$SPAWN" --model "Grok 4.7" --trust-project --project "$ROOT
 grok_trust="$out"
 new_run
 run_cmd "$BASH_BIN" "$SPAWN" --model Spark --trust-project --project "$ROOT" --run "$run" --dry-run
-if [[ "$grok_plain" != *" --trust "* && "$grok_trust" == *" --trust "* && "$out" == *" --trust-workspace "* ]]; then
-  ok "--trust-project: grok --trust, muse --trust-workspace, off by default"
+muse_trust="$out"
+new_run
+run_cmd "$BASH_BIN" "$SPAWN" --model Sol --project "$ROOT" --run "$run" --dry-run
+codex_plain="$out"
+new_run
+run_cmd "$BASH_BIN" "$SPAWN" --model Sol --trust-project --project "$ROOT" --run "$run" --dry-run
+if [[ "$grok_plain" != *" --trust "* && "$grok_trust" == *" --trust "* && "$muse_trust" == *" --trust-workspace "* \
+  && "$codex_plain" != *" --trust "* && "$out" == *" --trust "* ]]; then
+  ok "--trust-project: grok and codex --trust, muse --trust-workspace, off by default"
 else
-  fail_msg "trust flags (grok=$grok_plain grok_trust=$grok_trust muse=$out)"
+  fail_msg "trust flags (grok=$grok_plain grok_trust=$grok_trust muse=$muse_trust codex=$codex_plain codex_trust=$out)"
 fi
 
 new_run
@@ -220,6 +231,10 @@ cat >"$STUBS/codex" <<'SH'
 o=""
 while [[ $# -gt 0 ]]; do [[ "$1" == -o ]] && o="$2"; shift; done
 prompt="$(cat)"
+# STUB_FIXTURE replays a recorded run: events on stdout, stderr.log, exit code.
+if [[ -n "${STUB_FIXTURE-}" ]]; then
+  cat "$STUB_FIXTURE/events.jsonl"; cat "$STUB_FIXTURE/stderr.log" >&2; exit "$(cat "$STUB_FIXTURE/exit")"
+fi
 printf '%s\n' '{"type":"thread.started","thread_id":"0b7e7c6e-1f2a-4c3d-9e8f-123456789abc"}' \
   '{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":40,"output_tokens":7}}'
 if [[ -n "${STUB_NATIVE_REPORT-}" ]]; then
@@ -257,6 +272,9 @@ cat >"$STUBS/grok" <<'SH'
 #!/usr/bin/env bash
 if [[ "$1" == inspect ]]; then printf '{"projectTrusted": %s}
 ' "${STUB_TRUSTED:-false}"; exit 0; fi
+# The login check (registry.json auth): $STUB_AUTH, logged in by default.
+if [[ "$1" == models ]]; then printf '%s
+' "${STUB_AUTH:-You are logged in with grok.com.}"; exit 0; fi
 pf=""
 while [[ $# -gt 0 ]]; do [[ "$1" == --prompt-file ]] && pf="$2"; shift; done
 sleep "${STUB_SLEEP:-0}"
@@ -480,6 +498,27 @@ if [[ "$(cat "$run/capture-status.txt")" == no-verdict && "$(field "$run" failur
 else
   fail_msg "grok denial (status=$(cat "$run/capture-status.txt" 2>/dev/null) json=$(cat "$run/status.json" 2>/dev/null) last=$(cat "$run/last.md" 2>/dev/null))"
 fi
+# Web fetches of PDFs and some sites also need approval headless (2026-12).
+if [[ "$(cat "$run/prompt.md")" == *"Do not download PDFs or other files."*"skip it and say so in the report"* ]]; then
+  ok "grok footer: no downloads; skip a page or command that needs approval"
+else
+  fail_msg "grok footer ($(tail -c 400 "$run/prompt.md"))"
+fi
+
+# A grok 402 "balance exhausted" was a stale login (2026-12): the login check decides.
+new_run
+run_cmd env PATH="$STUBS:$PATH" STUB_TRUSTED=true STUB_FIXTURE="$FIX/grok-402-login" STUB_AUTH='You are not authenticated.' \
+  "$BASH_BIN" "$SPAWN" --model "Grok 4.7" --project "$proj" --run "$run"
+stale_class="$(field "$run" failure_class)"; stale_retry="$(field "$run" retryable)"; stale_last="$(cat "$run/last.md")"
+new_run
+run_cmd env PATH="$STUBS:$PATH" STUB_TRUSTED=true STUB_FIXTURE="$FIX/grok-402-login" \
+  "$BASH_BIN" "$SPAWN" --model "Grok 4.7" --project "$proj" --run "$run"
+if [[ "$stale_class" == auth_error && "$stale_retry" == false && "$stale_last" == *"not a billing block"*"re-login"*"--resume-id"* \
+   && "$(field "$run" failure_class)" == usage_limit && "$(field "$run" retryable)" == false && -z "$(ls "$DELEGATOR_STATE/cooloff" 2>/dev/null | grep "^grok--.*\.json$" || true)" ]]; then
+  ok "grok 402: not authenticated -> auth_error with a re-login hint; logged in -> billing block"
+else
+  fail_msg "grok 402 (stale=$stale_class/$stale_retry last=$stale_last billing=$(field "$run" failure_class))"
+fi
 
 # Two grok runs in one project at once each keep their own prompt copy (2026-12-01 race).
 new_run; run_a="$run"; new_run; run_b="$run"
@@ -510,6 +549,24 @@ else
   fail_msg "codex tokens (json=$(cat "$run/status.json"))"
 fi
 
+# A provider safety refusal is its own class, also on a resume, never "exact resume failed" (2026-12).
+codex_seed="$run"
+new_run
+run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/codex-policy-refusal" "$BASH_BIN" "$SPAWN" --model Astra --project "$ROOT" --run "$run"
+fresh_class="$(field "$run" failure_class)"; fresh_last="$(cat "$run/last.md")"
+new_run
+cp "$codex_seed/session-id" "$codex_seed/session.json" "$run/"
+printf 'VERDICT — PARTIAL\nreview so far\n' >"$run/report.md"
+run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/codex-policy-refusal" "$BASH_BIN" "$SPAWN" --model Astra --project "$ROOT" --run "$run" \
+  --resume-id 0b7e7c6e-1f2a-4c3d-9e8f-123456789abc
+if [[ "$fresh_class" == policy_refusal && "$fresh_last" == *"failure class policy_refusal"*"Never raise effort"* \
+   && "$(field "$run" failure_class)" == policy_refusal && "$(field "$run" retryable)" == false \
+   && "$(cat "$run/last.md")" == "VERDICT — PARTIAL"* && "$(cat "$run/last.md")" != *"exact resume failed"* ]]; then
+  ok "codex safety refusal: policy_refusal, not retryable, the resume keeps its report"
+else
+  fail_msg "policy refusal (fresh=$fresh_class resume=$(field "$run" failure_class) last=$(head -c 300 "$run/last.md") err=$err)"
+fi
+
 # Cited file:line that do not resolve are flagged; real ones, bare domains and URLs are not.
 capture $'VERDICT — CITES\nSee scripts/spawn.sh:3, scripts/spawn.sh:99999, nope/missing.py:4, example.com:443 and https://example.com/a.py:7.' '' Sonnet
 cites="$(cat "$run/last.md")"
@@ -534,6 +591,31 @@ if has_bin git; then
     ok "--read-only: a changed git status is flagged"
   else
     fail_msg "read-only (clean=$clean_last touched=$(cat "$run/last.md"))"
+  fi
+  # spawn.sh's own hand-off files are not a change (28% of read-only runs warned, 2026-12) ...
+  git -C "$gproj" add -A >/dev/null 2>&1; git -C "$gproj" -c user.name=t -c user.email=t@t commit -qm base >/dev/null 2>&1 || true
+  new_run
+  run_cmd env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — HANDOFF' STUB_TOUCH=.delegate-brief-0b7e7c6e-1f2a-4c3d-9e8f-123456789abc.md \
+    "$BASH_BIN" "$SPAWN" --model Sonnet --project "$gproj" --run "$run" --read-only
+  handoff_last="$(cat "$run/last.md")"
+  rm -f "$gproj"/.delegate-brief-*
+  # ... and a warning names the other spawns active on the same project.
+  SCRIPTS="$ROOT/scripts" "$PYTHON" - "$(field "$run" project)" "$$" <<'PY'
+import json, os, socket, sys
+sys.path.insert(0, os.environ["SCRIPTS"])
+import runs
+row = {"event": "start", "state": "running", "backend": "codex", "model": "gpt-other", "project": sys.argv[1],
+       "run": "/elsewhere/other-run", "started": runs.now_iso(), "host": socket.gethostname(), "os": "none", "pid": int(sys.argv[2])}
+runs.append_ledger(row)
+PY
+  new_run
+  run_cmd env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — SHARED' STUB_TOUCH=edited2.txt "$BASH_BIN" "$SPAWN" --model Sonnet --project "$gproj" --run "$run" --read-only
+  shared_last="$(cat "$run/last.md")"
+  SCRIPTS="$ROOT/scripts" "$PYTHON" -c 'import os, sys; sys.path.insert(0, os.environ["SCRIPTS"]); import runs; runs.append_ledger({"event": "end", "run": "/elsewhere/other-run", "ended": runs.now_iso()})'
+  if [[ "$handoff_last" != *WARNING* && "$shared_last" == *"edited2.txt"*"Other spawns active on this project: codex gpt-other /elsewhere/other-run"* ]]; then
+    ok "--read-only: hand-off files ignored; other active spawns on the project are named"
+  else
+    fail_msg "read-only noise (handoff=$handoff_last shared=$shared_last)"
   fi
 else
   skip "git not on PATH (--read-only)"
@@ -577,6 +659,77 @@ else
   fail_msg "multi-line env value (exit=$ec)"
 fi
 
+# A finished run dir is not reused: the rerun overwrote the first run's evidence (32 dirs, 2026-12).
+before_json="$(cat "$run/status.json")"
+run_cmd env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — AGAIN' "$BASH_BIN" "$SPAWN" --model Sonnet --project "$ROOT" --run "$run"
+if [[ "$ec" -eq 2 && "$err" == *"already holds a finished run"* && "$(cat "$run/status.json")" == "$before_json" ]]; then
+  ok "a run dir with a finished status.json is refused, evidence kept"
+else
+  fail_msg "run dir reuse (exit=$ec err=$err)"
+fi
+
+# Rows whose spawn.sh is gone, or far past their budget, are stale; gc closes them once.
+# Liveness on Windows needs the native pid (status.json winpid), which Git Bash provides.
+if [[ -r "/proc/$$/winpid" && "$(field "$run" winpid)" =~ ^[0-9]+$ ]] || [[ ! -r "/proc/$$/winpid" ]]; then
+  ok "status.json records the Windows pid under Git Bash"
+else
+  fail_msg "winpid ($(cat "$run/status.json"))"
+fi
+gc_state="$(mktemp -d "${TMPDIR:-/tmp}/hs-gc.XXXXXX")"; WORK+=("$gc_state")
+new_run; dead_run="$run"
+live_winpid=""; if [[ -r "/proc/$$/winpid" ]]; then live_winpid="$(cat "/proc/$$/winpid")"; fi
+DELEGATOR_STATE="$gc_state" "$PYTHON" - "$ROOT/scripts" "$dead_run" "$$" "$live_winpid" <<'PY'
+import json, socket, subprocess, sys, time
+sys.path.insert(0, sys.argv[1])
+import runs
+gone = subprocess.Popen([sys.executable, "-c", "pass"])
+gone.wait()
+base = {"event": "start", "state": "running", "backend": "claude", "model": "m", "host": socket.gethostname(),
+        "os": runs.os_name(), "started": runs.now_iso()}
+live = dict(base, run="/r/live", pid=int(sys.argv[3]))
+if sys.argv[4]:
+    live["winpid"] = int(sys.argv[4])
+dead = dict(base, run=sys.argv[2], pid=gone.pid, winpid=gone.pid)
+old = dict(base, run="/r/old", host="elsewhere", timeout_s=60, started=runs.now_iso(time.time() - 90000))
+for row in (old, live, dead):
+    runs.append_ledger(row)
+runs.write_json(runs.Path(sys.argv[2]) / "status.json", dict(dead, event=None))
+PY
+run_cmd env DELEGATOR_STATE="$gc_state" "$PYTHON" "$ROOT/scripts/runs.py" active
+active_before="$out"
+run_cmd env DELEGATOR_STATE="$gc_state" "$PYTHON" "$ROOT/scripts/runs.py" gc
+gc_out="$out"
+run_cmd env DELEGATOR_STATE="$gc_state" "$PYTHON" "$ROOT/scripts/runs.py" gc
+gc_again="$out"
+run_cmd env DELEGATOR_STATE="$gc_state" "$PYTHON" "$ROOT/scripts/runs.py" active
+if [[ "$active_before" == *$'\tstale\t'*"/r/old"* && "$active_before" == *$'\trunning\t'*"/r/live"* \
+   && "$(printf '%s\n' "$active_before" | grep -c $'\tstale\t')" == 2 && "$gc_out" == *"2 stale run(s) closed"* \
+   && "$gc_again" == *"0 stale run(s) closed"* && "$out" == *"/r/live"* && "$out" != *stale* \
+   && "$(field "$dead_run" failure_class)" == cancelled && "$(field "$dead_run" reason)" == orphaned ]]; then
+  ok "runs.py active marks gone or overdue spawns stale; gc closes them once"
+else
+  fail_msg "stale/gc (before=$active_before gc=$gc_out again=$gc_again after=$out status=$(cat "$dead_run/status.json"))"
+fi
+
+# Lines an old harness-subagent install wrote after the move are merged on every start, once.
+legacy_home="$(mktemp -d "${TMPDIR:-/tmp}/hs-legacy.XXXXXX")"; WORK+=("$legacy_home")
+mkdir -p "$legacy_home/delegator" "$legacy_home/harness-subagent"
+printf '%s\n' '{"event":"end","run":"/r/a","tag":"legacy-a","ended":"2026-12-01T10:00:00+01:00"}' >"$legacy_home/delegator/runs.jsonl"
+printf '%s\n' '{"event":"end","run":"/r/a","tag":"legacy-a","ended":"2026-12-01T10:00:00+01:00"}' \
+  '{"event":"end","run":"/r/b","tag":"legacy-b","ended":"2026-12-02T10:00:00+01:00"}' >"$legacy_home/harness-subagent/runs.jsonl"
+legacy_native="$legacy_home"; if has_bin cygpath; then legacy_native="$(cygpath -m "$legacy_home")"; fi
+for i in 1 2; do
+  new_run
+  run_cmd env -u DELEGATOR_STATE -u HARNESS_SUBAGENT_STATE LOCALAPPDATA="$legacy_native" XDG_STATE_HOME="$legacy_native" \
+    "$PYTHON" "$ROOT/scripts/runs.py" start --run "$run" --backend claude --model m --project "$ROOT"
+done
+if [[ "$(grep -c legacy-a "$legacy_home/delegator/runs.jsonl")" == 1 && "$(grep -c legacy-b "$legacy_home/delegator/runs.jsonl")" == 1 \
+   && "$(grep -c '"event": "start"' "$legacy_home/delegator/runs.jsonl")" == 2 ]]; then
+  ok "rename: leftover harness-subagent ledger lines merge on start, once"
+else
+  fail_msg "legacy merge ($(cat "$legacy_home/delegator/runs.jsonl"))"
+fi
+
 # --- supervisor: wall clock, cancellation, concurrency slots (scripts/supervise.py) ---
 
 # The claude stub can start a grandchild that writes $STUB_MARK after 3 s and then
@@ -603,6 +756,47 @@ kill -KILL "$spawn_pid" 2>/dev/null || true
 wait "$spawn_pid" 2>/dev/null || true
 sleep 4
 if [[ "$started" -eq 1 && ! -e "$mark" ]]; then ok "cancel: killing spawn.sh ends the CLI's process tree"; else fail_msg "cancel (stub started=$started, grandchild outlived spawn.sh=$([[ -e "$mark" ]] && echo yes || echo no))"; fi
+
+# TERM, INT or HUP records the end at once (18 runs stayed "running" for good, 2026-12), exactly once.
+ends_for() {  # ledger end rows for one run dir
+  "$PYTHON" - "$DELEGATOR_STATE/runs.jsonl" "$1/status.json" <<'PY'
+import json, sys
+want = json.load(open(sys.argv[2], encoding="utf-8"))["run"]
+rows = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8") if line.strip()]
+print(sum(1 for row in rows if row.get("event") == "end" and row.get("run") == want))
+PY
+}
+new_run
+mark="$run/grandchild-ran"
+env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — TERM' STUB_SLEEP=20 STUB_MARK="$mark" STUB_PYTHON="$PYTHON" STUB_READY="$run/ready" DELEGATOR_SUPERVISE=1 \
+  "$BASH_BIN" "$SPAWN" --model Sonnet --project "$ROOT" --run "$run" >/dev/null 2>&1 & spawn_pid=$!
+started=0; wait_for "$run/ready" && started=1
+term_start=$SECONDS
+kill -TERM "$spawn_pid" 2>/dev/null || true
+wait "$spawn_pid" && term_ec=0 || term_ec=$?
+term_secs=$((SECONDS - term_start))
+sleep 4
+if [[ "$started" -eq 1 && "$term_ec" -eq 143 && "$term_secs" -le 10 && "$(field "$run" failure_class)" == cancelled \
+   && "$(field "$run" state)" == finished && "$(ends_for "$run")" == 1 && ! -e "$mark" \
+   && "$(cat "$run/last.md")" == *"cancelled by SIGTERM"* ]]; then
+  ok "SIGTERM: exit 143, class cancelled, one ledger end, the supervised tree is gone"
+else
+  fail_msg "SIGTERM (started=$started exit=$term_ec secs=$term_secs ends=$(ends_for "$run") mark=$([[ -e "$mark" ]] && echo present) json=$(cat "$run/status.json" 2>/dev/null))"
+fi
+new_run
+env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — HUP' STUB_SLEEP=6 STUB_READY="$run/ready" \
+  "$BASH_BIN" "$SPAWN" --model Sonnet --project "$ROOT" --run "$run" >/dev/null 2>&1 & spawn_pid=$!
+started=0; wait_for "$run/ready" && started=1
+kill -HUP "$spawn_pid" 2>/dev/null || true
+wait "$spawn_pid" && int_ec=0 || int_ec=$?
+if [[ "$started" -eq 1 && "$int_ec" -eq 129 && "$(field "$run" failure_class)" == cancelled && "$(ends_for "$run")" == 1 ]]; then
+  ok "SIGHUP on an unsupervised run: exit 129, class cancelled, one ledger end"
+else
+  fail_msg "SIGHUP (started=$started exit=$int_ec ends=$(ends_for "$run") json=$(cat "$run/status.json" 2>/dev/null))"
+fi
+new_run
+run_cmd env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — ONCE' "$BASH_BIN" "$SPAWN" --model Sonnet --project "$ROOT" --run "$run"
+if [[ "$ec" -eq 0 && "$(ends_for "$run")" == 1 ]]; then ok "a normal finish writes one ledger end"; else fail_msg "normal end count ($(ends_for "$run"))"; fi
 
 # The supervisor hands argv over NUL-delimited, so agy's one-argument prompt arrives byte for byte.
 new_run 'Quote " glob *.md path /tmp/x C:\back\slash $HOME `tick` & | ; <>
@@ -634,8 +828,8 @@ wait "$pid_a" && ec_a=0 || ec_a=$?
 waited="$("$PYTHON" -c 'import json, sys; print(json.load(open(sys.argv[1]))["slot_wait_s"])' "$slot_c/supervise.json" 2>/dev/null || echo 0)"
 if [[ "$ec_a" -eq 0 && "$ec_b" -eq 75 && "$(field "$slot_b" failure_class)" == slot_timeout \
    && "$(head -n 1 "$slot_b/last.md")" == *"no concurrency slot"* && "$ec" -eq 0 \
-   && "$(head -n 1 "$slot_c/last.md")" == "VERDICT — C" && "${waited%%.*}" -ge 1 ]]; then
-  ok "MAX_CLAUDE=1: the second run gives up (75), the third waits for the slot"
+   && "$(head -n 1 "$slot_c/last.md")" == "VERDICT — C" && "${waited%%.*}" -ge 1 && "$(field "$slot_c" slot_wait_s | cut -d. -f1)" -ge 1 ]]; then
+  ok "MAX_CLAUDE=1: the second run gives up (75), the third waits for the slot (slot_wait_s recorded)"
 else
   fail_msg "slots (a=$ec_a b=$ec_b b_err=$err_b c=$ec waited=$waited c_last=$(head -c 200 "$slot_c/last.md"))"
 fi
@@ -656,6 +850,27 @@ if [[ "$ec" -eq 75 && "$(field "$run" failure_class)" == usage_limit && "$(field
   ok "MAX_CLAUDE=1: a queued run re-checks the cool-off before launch"
 else
   fail_msg "queued cool-off (exit=$ec json=$(cat "$run/status.json" 2>/dev/null) last=$(head -c 200 "$run/last.md" 2>/dev/null))"
+fi
+rm -f "$DELEGATOR_STATE"/cooloff/claude--*
+
+# ... and keeps checking while it waits, so it stops long before the slot frees (17 runs queued up to 84 min, 2026-12).
+new_run; slot_a="$run"
+env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — A' STUB_SLEEP=20 STUB_READY="$slot_a/ready" DELEGATOR_MAX_CLAUDE=1 \
+  "$BASH_BIN" "$SPAWN" --model Sonnet --project "$ROOT" --run "$slot_a" >/dev/null 2>&1 & pid_a=$!
+wait_for "$slot_a/ready" || true
+new_run
+(wait_for "$run/status.json" running && sleep 1 && "$PYTHON" -c 'import sys, time; sys.path.insert(0, sys.argv[1]); import runs; runs.set_cooloff("claude", "claude-sonnet-5-5", time.time() + 600, "test", "peer")' "$ROOT/scripts") &
+queue_start=$SECONDS
+run_cmd env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — W' DELEGATOR_MAX_CLAUDE=1 DELEGATOR_SLOT_WAIT=120 DELEGATOR_COOLOFF_RECHECK=1 \
+  "$BASH_BIN" "$SPAWN" --model Sonnet --project "$ROOT" --run "$run"
+queue_secs=$((SECONDS - queue_start))
+kill -TERM "$pid_a" 2>/dev/null || true
+wait "$pid_a" || true
+if [[ "$ec" -eq 75 && "$queue_secs" -lt 15 && "$(field "$run" supervise_reason)" == cooloff && "$(field "$run" failure_class)" == usage_limit \
+   && ! -e "$run/claude.json" ]]; then
+  ok "MAX_CLAUDE=1: a cool-off that starts during the slot wait stops the queued run at once"
+else
+  fail_msg "cool-off during slot wait (exit=$ec secs=$queue_secs json=$(cat "$run/status.json" 2>/dev/null))"
 fi
 rm -f "$DELEGATOR_STATE"/cooloff/claude--*
 
@@ -770,11 +985,15 @@ cases = [
     ("HTTP/2 502 Bad Gateway from upstream", "provider_error"),
     ("status_code=503", "provider_error"),
     ("The report was written to report.md", "no_verdict"),
+    ('{"type":"error","message":"This request was flagged for possible cybersecurity risk."}', "policy_refusal"),
+    ("You are not authenticated.", "auth_error"),
 ]
-print(" ".join("%s" % (reg.classify("no-verdict", text) == want) for text, want in cases))
+print(" ".join("%s" % (reg.classify("no-verdict", text) == want) for text, want in cases),
+      # A review that discusses refusals is prose, not the CLI's error stream.
+      reg.classify("no-verdict", "Finding: requests get flagged for possible cybersecurity risk.", errors=False) == "no_verdict")
 PY
 )"
-if [[ "$classes" != *False* ]]; then ok "classify: API rate-limit JSON, weekly limits, HTTP/2 5xx"; else fail_msg "classify cases ($classes)"; fi
+if [[ "$classes" != *False* ]]; then ok "classify: API rate-limit JSON, weekly limits, HTTP/2 5xx, policy refusal only from error streams"; else fail_msg "classify cases ($classes)"; fi
 
 cites="$("$PYTHON" - "$ROOT/scripts" "$ROOT" <<'PY'
 import sys
@@ -791,6 +1010,24 @@ if [[ "$cites" == "['scripts/spawn.sh:10 (lines 10-5 not in file)']" || ( "$cite
   ok "citations: URLs and diff prefixes pass, an inverted range is flagged"
 else
   fail_msg "citations ($cites)"
+fi
+
+# Another repo's files cited through GitHub links or URLs are not checked (55 false warnings, 2026-12-18);
+# local ones still are, after brackets are stripped and a suffix is matched against git ls-files.
+cites="$("$PYTHON" - "$ROOT/scripts" "$ROOT" "$FIX/external-citations/report.md" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import runs
+print(runs.bad_citations(Path(sys.argv[3]).read_text(encoding="utf-8"), Path(sys.argv[2])))
+PY
+)"
+if ! git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; then
+  skip "not a git checkout (suffix-matched citations)"
+elif [[ "$cites" == "['nope/missing.py:4 (no such file)']" ]]; then
+  ok "citations: URL and link targets skipped, suffix match resolves fixtures/README.md"
+else
+  fail_msg "external citations ($cites)"
 fi
 
 # The CLI's stderr outranks the report's prose: a denial is not a rate limit.

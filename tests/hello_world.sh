@@ -109,7 +109,7 @@ live_one codex gpt-6.3-astra
 live_one codex gpt-6.2-sol
 live_one codex gpt-6.1-terra
 live_one grok grok-4.7
-live_one agy gemini-4-hydrogen
+live_one agy gemini-helium
 # Opt in when `agy models` lists Neon and Carbon (paid AI Pro, eligible-device trial, or higher).
 [[ -n "${HS_LIVE_GEMINI4-}" ]] && live_one agy gemini-4-neon
 [[ -n "${HS_LIVE_GEMINI4-}" ]] && live_one agy gemini-4-carbon

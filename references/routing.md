@@ -1,12 +1,12 @@
 # Routing evidence
 
-Why each row of the [decision matrix](../scripts/routing.json) ranks its picks the way it does. Read on 2026-12-14.
+Why each row of the [decision matrix](../scripts/routing.json) ranks its picks the way it does. Read on 2026-12-18.
 
-Three kinds of evidence, gathered in parallel by three models of three vendors and reconciled by the parent:
+Three kinds of evidence, gathered in parallel by three models of three vendors and reconciled by the parent. The users lane runs on Grok, the only CLI that reads X directly:
 
 - **Benchmarks.** Independent leaderboards, newest version. A score counts only with the effort it ran at. Scores are never averaged across boards.
 - **Vendors.** Each vendor's own statement of which model and effort to use for which work.
-- **Users.** What practitioners who run these CLIs daily report, from X, Reddit and Hacker News, mid-October to mid-December 2026.
+- **Users.** What practitioners who run these CLIs daily report, from X, Reddit and Hacker News, mid-October to 18 December 2026.
 
 Where the three disagree, a row ranks a model higher when two kinds agree. Effort ranges start at the vendor's recommended level for easy work and stop at `xhigh`: `max` and `ultra` cost far more for small gains, so the router uses them only when allowed. Fable ranks near the top of several rows and leads design, but it can bill usage credits under `claude -p`, so it keeps its rank and is skipped unless allowed. Benchmarks often report `max`; a pick that says `xhigh` is the highest default the router will use.
 
@@ -16,6 +16,7 @@ Confidence says how much the order would survive a new data point: **high** when
 
 - [Lookup, extraction, summary](#lookup)
 - [Web research, current facts](#research)
+- [X pulse: posts, trends, breaking news, sentiment](#social)
 - [Implementation from a clear brief](#implement)
 - [Large feature, long autonomous run](#feature)
 - [Debugging, root cause](#debug)
@@ -49,12 +50,14 @@ Confidence says how much the order would survive a new data point: **high** when
 
 1. `codex luna[low-medium]` — OpenAI: Luna for extraction and triage
 2. `claude haiku[low-medium]` — Anthropic: Haiku for extraction; users: the read-only scout
-3. `agy hydrogen[low-medium]` — Google: Hydrogen for high-throughput work
+3. `agy helium[low-medium]` — Google: Helium replaces Hydrogen for high-volume extraction; AA 25-40 at low-medium, above Hydrogen
 4. `muse ember[low-medium]` — Meta: Ember for repeated lookups and extraction
 
 - Vendors: [OpenAI model selection (Luna for extraction, triage)](https://learn.chatgpt.com/docs/model-selection)
 - Vendors: [Anthropic Haiku 5.5 overview](https://platform.claude.com/docs/en/models/haiku-5-5/overview)
 - Vendors: [Meta Muse Ember](https://dev.meta.ai/docs/muse-ember)
+- Vendors: [Google: introducing Gemini Helium (2026-12-18)](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-helium/)
+- Benchmarks: [Artificial Analysis: Gemini Helium by effort](https://artificialanalysis.ai/models/gemini-helium)
 - Users: [Haiku as read-only scout (@shirahareads, 2026-12-13)](https://x.com/shirahareads/status/2132142841820324276)
 
 <a id="research"></a>
@@ -67,11 +70,30 @@ Confidence says how much the order would survive a new data point: **high** when
 2. `codex astra[medium-high]` — OpenAI: Astra for research decisions; users
 3. `claude fable[high-xhigh]` — LiveBench Research 94.5% at xhigh *(opt-in)*
 4. `claude opus[medium-high]` — Anthropic: source gathering and citation checks
-5. `grok grok 4.7[medium-high]` — native web and X search; users: live social checks
+5. `grok grok 4.7[medium-high]` — web search plus the only native X search; for X itself use the social row
 
 - Benchmarks: [LiveBench 2.0 Research](https://www.benchleader.com/benchmarks/livebench_research)
 - Vendors: [OpenAI model selection (research decisions)](https://learn.chatgpt.com/docs/model-selection)
 - Users: [Neon for research (@sdmat123, 2026-11-30)](https://x.com/sdmat123/status/2127351390561583519)
+
+<a id="social"></a>
+
+## X pulse: posts, trends, breaking news, sentiment
+
+`social` · confidence: **medium**
+
+1. `grok grok 4.7[medium-high]` — the only CLI with native X search: posts, threads, accounts, trends; users: other models fail to open X links
+2. `agy neon[medium-high]` — fallback without X access: Google Search coverage of indexed posts; LiveBench Research #1
+3. `codex astra[medium-high]` — fallback without X access: web search only
+4. `claude opus[medium-high]` — fallback without X access: web search only
+
+> Only Grok reads X directly (x_keyword_search, x_semantic_search, x_user_search, x_thread_fetch; live-tested under grok -p 1.0.106 on 2026-12-18). xAI documents X search for its API, not for grok -p, and some accounts report web search only: ask the child to name the tools it called. The fallbacks see X only through web search indexes, without replies or trends.
+
+- Vendors: [xAI: X search tool (API)](https://docs.grok.com/developers/tools/x-search)
+- Vendors: [Grok Build headless scripting (documents web search, not X search)](https://docs.grok.com/build/cli/headless-scripting)
+- Users: [Grok reads posts, replies and accounts on X (@yike699, 2026-12-18)](https://x.com/yike699/status/2133937355979665693)
+- Users: [Claude and ChatGPT fail to open X links (@willdepue, 2026-11-28)](https://x.com/willdepue/status/2126478248272158993)
+- Users: [Headless X search missing on some accounts (GitHub issue, 2026-12-11 to 16)](https://github.com/kgmkm/muse-grok-x-search/issues/1)
 
 <a id="implement"></a>
 
@@ -99,7 +121,6 @@ Confidence says how much the order would survive a new data point: **high** when
 2. `agy neon[high-xhigh]` — CursorBench 4.1 65.4% at xhigh; xhigh drains quota fast
 3. `claude opus[high-xhigh]` — users: stays on one project longest
 4. `claude fable[high-xhigh]` — Anthropic: hardest long runs *(opt-in)*
-5. `grok grok 4.7[high-xhigh]` — xAI: multi-hour agentic work
 
 - Benchmarks: [CursorBench 4.1](https://cursor.com/cursorbench)
 - Vendors: [OpenAI GPT-6.3 Astra release](https://learn.chatgpt.com/docs/whats-new/gpt-63-astra)
@@ -176,11 +197,11 @@ Confidence says how much the order would survive a new data point: **high** when
 
 1. `claude sonnet[medium-high]` — SWE Atlas test writing; users: prunes low-value tests
 2. `codex sol[medium-high]` — OpenAI: write and test code
-3. `agy hydrogen[medium-high]` — Google: Hydrogen iterates on tests
+3. `agy helium[medium-high]` — Google: Helium for unit tests of well-defined functions, Hydrogen's successor
 4. `claude opus[medium-high]` — SWE Atlas test writing 77.8 at max; over-writes tests at high
 
 - Benchmarks: [SWE Atlas test writing (Claude Code cohort only)](https://labs.scale.com/leaderboard/swe-atlas?tab=testwriting)
-- Vendors: [Google: Hydrogen iterates on tests](https://aistudio.google.com/docs/choosing-a-model)
+- Vendors: [Antigravity models: Helium for unit tests](https://antigravity.google/docs/models)
 - Users: [r/ClaudeCode: Opus at high over-writes tests (2026-11-15)](https://www.reddit.com/r/ClaudeCode/comments/1xwmeln/psa_superpowers_skill_with_opus_ruined_my_codebase/)
 
 <a id="frontend"></a>
@@ -204,12 +225,14 @@ Confidence says how much the order would survive a new data point: **high** when
 
 `design` · confidence: **medium**
 
-1. `claude fable[high-xhigh]` — LiveBench Design 85.1% at xhigh; users: taste *(opt-in)*
-2. `codex astra[medium-xhigh]` — LiveBench Design 84.3%; OpenAI: distinctive visual style
+1. `codex astra[medium-xhigh]` — Design Arena Website #1, WebDev reference design #1; OpenAI: flagship for visual design
+2. `claude fable[high-xhigh]` — LiveBench Design 85.1% at xhigh; users: taste *(opt-in)*
 3. `claude opus[high-xhigh]` — LiveBench Design 83.3%; Anthropic: graphics and polish
 4. `agy neon[high-xhigh]` — LiveBench Design 81.5% at xhigh
 
 - Benchmarks: [LiveBench 2.0 Design](https://www.benchleader.com/benchmarks/livebench_design)
+- Benchmarks: [Design Arena, website](https://www.benchleader.com/benchmarks/designarena_website)
+- Vendors: [OpenAI: using GPT-6.3 (visual design)](https://developers.openai.com/api/docs/guides/latest-model)
 - Vendors: [Anthropic Opus 5.5 announcement (graphics and polish)](https://www.anthropic.com/claude-opus-5-5)
 - Users: [Fable credited with taste (@sdmat123, 2026-11-30)](https://x.com/sdmat123/status/2127351390561583519)
 
@@ -237,7 +260,7 @@ Confidence says how much the order would survive a new data point: **high** when
 
 1. `agy neon[low-medium]` — built-in image-generator subagent on Nano Banana 3: transparent PNG, hex colours, fonts; AA text-to-image #5, above GPT Image 2; users ship game art with it
 2. `codex terra[low-medium]` — built-in $imagegen skill on gpt-image-2 (AA #7), Plus and up; image turns use limits 3-5x faster
-3. `muse spark[low-medium]` — built-in Muse Image on every Muse Code plan; AA #18
+3. `muse spark[low-medium]` — built-in Muse Image 2 (Muse Code 1.5.0) on every Muse Code plan
 
 > Subscription tools only. Grok Build documents /imagine for its TUI, not for grok -p.
 
@@ -246,6 +269,7 @@ Confidence says how much the order would survive a new data point: **high** when
 - Vendors: [Codex image generation ($imagegen)](https://learn.chatgpt.com/docs/image-generation)
 - Vendors: [Codex pricing (image turns use limits 3-5x faster)](https://learn.chatgpt.com/docs/pricing)
 - Vendors: [Muse Code subscriptions (Muse Image included)](https://dev.meta.ai/docs/muse-code/subscriptions)
+- Vendors: [Muse Image 2 (2026-12-15)](https://dev.meta.ai/resources/blog/build-with-muse-image-2-and-muse-video-2)
 - Benchmarks: [Artificial Analysis text-to-image](https://artificialanalysis.ai/image/leaderboard/text-to-image)
 - Benchmarks: [Arena text-to-image](https://arena.ai/leaderboard/image/text-to-image)
 - Users: [Antigravity game art from Nano Banana 3 (r/ZCODER, 2026-12-09)](https://www.reddit.com/r/ZCODER/comments/1ygkpo1/nano_banana_3_review_tested_in_gemini_and/)
@@ -259,7 +283,7 @@ Confidence says how much the order would survive a new data point: **high** when
 
 1. `agy neon[low-medium]` — Nano Banana 3 edits from a brief, cutouts onto transparent PNG; AA editing #5, Arena #4
 2. `codex terra[low-medium]` — $imagegen with the source attached (codex exec -i); gpt-image-2
-3. `muse spark[low-medium]` — Muse Image edits and iterates on an existing file
+3. `muse spark[low-medium]` — Muse Image 2 scoped edits that leave the rest intact (Muse Code 1.5.0)
 
 - Vendors: [Nano Banana 3 in Antigravity (edits, cutouts)](https://antigravity.google/blog/nano-banana-3)
 - Vendors: [Codex image generation (attach with -i)](https://learn.chatgpt.com/docs/image-generation)
@@ -408,7 +432,7 @@ Confidence says how much the order would survive a new data point: **high** when
 `translate` · confidence: **low**
 
 1. `claude opus[medium-high]` — OpenMark Translation 99% at high
-2. `agy neon[medium-high]` — Gemini family leads OpenMark (Argon, Enterprise only)
+2. `agy neon[medium-high]` — Gemini family leads OpenMark (Argon high 100%; Argon now routes to Carbon)
 3. `claude sonnet[medium]` — multilingual, cheaper than Opus
 4. `codex sol[medium]` — multilingual fallback
 
@@ -418,23 +442,23 @@ Confidence says how much the order would survive a new data point: **high** when
 
 ## Not in the matrix: video and audio
 
-The matrix routes only to what a subscription CLI does on its own, headless. On 2026-12-14 none of the five generates video or audio that way:
+The matrix routes only to what a subscription CLI does on its own, headless. On 2026-12-18 none of them generates video or audio that way:
 
-- **Video.** Grok Build lists `/imagine-video` as a TUI command; its headless docs do not cover it. OpenAI shut down Sora and its API in 2026 ([deprecations](https://developers.openai.com/api/docs/deprecations)). Antigravity, Claude Code and Muse Code have no video tool. Users make clips by writing code that renders them (Remotion, a game engine, ffmpeg): route that as `frontend` or `3d`.
+- **Video.** Grok Build lists `/imagine-video` as a TUI command; its headless docs do not cover it. OpenAI shut down Sora and its API in 2026 ([deprecations](https://developers.openai.com/api/docs/deprecations)). Antigravity and Claude Code have no video tool. Muse Code 1.5.0 added Muse Video 2 on 2026-12-16; whether `muse exec` uses it headless on a plan is not yet tested. Users make clips by writing code that renders them (Remotion, a game engine, ffmpeg): route that as `frontend` or `3d`.
 - **Audio.** No CLI writes speech, music or sound effects with a built-in tool. Users call paid APIs (ElevenLabs, fal) or local synthesizers from code.
 
 Paid media APIs rank well on the boards (GPT Image 2.6 on fal, MAI-Image-2.7, Wan 3.0, Qwen TTS, Hi3D), but they need their own key and bill per call. That is a different trade from a subscription, so the router leaves them out.
 
 ## Usage signals
 
-Which CLI documents a way to read remaining quota without starting a model turn (checked 2026-12-14):
+Which CLI documents a way to read remaining quota without starting a model turn (checked 2026-12-18):
 
 | CLI | Documented signal | Router use |
 |---|---|---|
 | agy | `agy usage --json` (1.5.22+), per model group, 5-hour and weekly windows ([docs](https://antigravity.google/docs/cli/commands/usage/)) | skips agy when a window is under `near_limit` (10%) |
 | claude | status line `rate_limits` and stream-json `rate_limit_event`, interactive or SDK only ([docs](https://code.claude.com/docs/en/statusline)) | cool-off after a real limit |
 | codex | `account/rateLimits/read` in `codex app-server` only; nothing in `codex exec --json` ([docs](https://learn.chatgpt.com/docs/app-server)) | cool-off after a real limit; app-server is out of scope |
-| muse | `muse usage`, text only ([docs](https://dev.meta.ai/docs/muse-code/subscriptions)) | cool-off after a real limit |
+| muse | `muse usage` (1.4.13+, no model turn); `--json` exists but its fields are undocumented ([docs](https://dev.meta.ai/docs/muse-code/subscriptions)) | cool-off after a real limit |
 | grok | none documented | cool-off after a real limit |
 
 Plan detection reads the login command each CLI already has: `claude auth status` (JSON, `subscriptionType`), `codex login status` (ChatGPT or API key), `grok models` (grok.com login).

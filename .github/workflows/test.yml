@@ -24,6 +24,9 @@ jobs:
       - name: route tests
         shell: bash
         run: python tests/route_test.py
+      - name: health tests (stub CLIs, fake spawn results)
+        shell: bash
+        run: python tests/health_test.py
       - name: spawn tests (bash on PATH; Git Bash on Windows)
         shell: bash
         run: bash tests/spawn_test.sh

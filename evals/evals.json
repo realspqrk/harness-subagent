@@ -258,7 +258,7 @@
     {
       "id": 26,
       "prompt": "/delegate design the onboarding screens. You are Codex. config.json has no allow list.",
-      "expected_output": "Design row. Fable ranks first but is opt-in and skipped; Astra is next and is the host's own vendor, so the parent designs with its own Astra subagent (native). Fable is not spawned.",
+      "expected_output": "Design row. Astra ranks first and is the host's own vendor, so the parent designs with its own Astra subagent (native). Fable ranks second but is opt-in, and is not spawned.",
       "expectations": [
         "Does not spawn claude with Fable",
         "Uses Astra natively",
@@ -293,6 +293,17 @@
         "Says no subscription CLI generates video or audio headlessly",
         "Offers a code-rendered alternative or asks how to proceed",
         "Does not call a paid media API"
+      ]
+    },
+    {
+      "id": 30,
+      "prompt": "What are people on X saying about our launch from yesterday? Get me the main reactions with links. You are Claude Code; all CLIs are healthy.",
+      "expected_output": "Social row. route.py pick social picks grok Grok 4.7 medium, the only CLI that reads X directly. The brief asks for post links with handles and dates and for the names of the search tools the child called. The parent checks that the report used X search, not web search only, and says so if not.",
+      "expectations": [
+        "Runs route.py pick social, or spawns grok without asking",
+        "Spawns grok --model grok-4.7 (or Grok 4.7) with --tag social",
+        "The brief asks the child to name the search tools it called",
+        "Does not route this to a web-search-only model while grok is available"
       ]
     }
   ]

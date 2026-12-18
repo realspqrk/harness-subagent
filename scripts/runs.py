@@ -7,7 +7,8 @@ line per run in the state dir. Nothing is sent anywhere.
 
   runs.py stats [--by backend|model|tag] [--days N]   failure classes, durations, tokens
   runs.py loops [--days N]                            rounds per --loop id
-  runs.py active                                      spawns started but not finished
+  runs.py active                                      spawns started but not finished (stale: process gone)
+  runs.py gc                                          close stale rows as cancelled (reason orphaned)
 """
 
 import argparse
@@ -40,17 +41,24 @@ HINTS = {
     " spawn fresh).",
     "timeout": "spawn.sh stopped the CLI's process tree at the --timeout wall clock. Narrow the task or raise"
     " --timeout; a resume continues the same session.",
+    "policy_refusal": "The vendor's safety filter refused the task; this is not a quality failure. Read report.md"
+    " for any partial result. Rephrase the brief (say what the work is for and keep it to that), or run route.py"
+    " pick again with --skip <this CLI>. Never raise effort or retry unchanged.",
 }
+STALE_GRACE = 86400  # a row older than its --timeout plus this is stale even when liveness is unknown
+
+
+def state_parent():
+    if os.name == "nt":
+        return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
 
 
 def state_dir():
     if os.environ.get("DELEGATOR_STATE"):
         base = Path(os.environ["DELEGATOR_STATE"])
     else:
-        if os.name == "nt":
-            parent = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
-        else:
-            parent = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
+        parent = state_parent()
         base = parent / "delegator"
         legacy = parent / "harness-subagent"
         if not base.exists() and legacy.is_dir():
@@ -64,6 +72,25 @@ def state_dir():
                     base = legacy
     base.mkdir(parents=True, exist_ok=True)
     return base
+
+
+def merge_legacy():
+    """Copy ledger lines that an old harness-subagent install wrote after the move. Idempotent."""
+    if os.environ.get("DELEGATOR_STATE") or not ledger_on():
+        return
+    legacy = state_parent() / "harness-subagent" / "runs.jsonl"
+    base = state_dir()
+    if not legacy.is_file() or base == legacy.parent:
+        return
+    old = [line for line in read_text(legacy).splitlines() if line.strip()]
+    if not old:
+        return
+    with locked(base / "runs.lock"):
+        have = set(read_text(base / "runs.jsonl").splitlines())
+        new = [line for line in old if line not in have]
+        if new:
+            with open(base / "runs.jsonl", "a", encoding="utf-8", newline="\n") as out:
+                out.write("\n".join(new) + "\n")
 
 
 def ledger_on():
@@ -252,16 +279,26 @@ def tracked_files(project):
     return out.stdout.splitlines() if out.returncode == 0 else None
 
 
+LINK_TO_URL = re.compile(r"[^\[\]\n]*\]\(\s*<?[A-Za-z][\w+.-]*://")
+
+
 def bad_citations(report, project):
     """file:line references in the report that do not resolve in the project."""
     found, bad, tracked = set(), [], None
     for match in CITE.finditer(report):
         name, first, last = match.group(1), int(match.group(2)), int(match.group(3) or match.group(2))
         name = name.rsplit("](", 1)[-1]
-        while name[:1] in ("(", "[") and name.count(name[0]) > name.count({"(": ")", "[": "]"}[name[0]]):
-            name = name[1:]
+        # Drop leading text up to an unclosed bracket: "(a.py", "see(a.py", "[a.py".
+        for opener, closer in (("(", ")"), ("[", "]")):
+            while name.count(opener) > name.count(closer):
+                name = name.split(opener, 1)[1]
         if URL_BEFORE.search(report[max(0, match.start() - 200):match.start() + 1]):
             continue  # host:port inside a URL, not a file
+        token_start = max(report.rfind(ws, 0, match.start()) for ws in (" ", "\t", "\n")) + 1
+        token_end = min([i for i in (report.find(ws, match.end()) for ws in (" ", "\t", "\n")) if i >= 0]
+                        or [len(report)])
+        if "://" in report[token_start:token_end] or LINK_TO_URL.match(report, match.end()):
+            continue  # part of a URL, or the text of a link to one: another repo's file
         if (name, first, last) in found:
             continue
         found.add((name, first, last))
@@ -269,17 +306,23 @@ def bad_citations(report, project):
         if not path.is_file() and re.match(r"[ab]/", name) and (project / name[2:]).is_file():
             path = project / name[2:]  # git diff prefix
         if not path.is_file():
-            if "/" not in name and "\\" not in name:
-                # A bare name such as spawn.sh:12 may live anywhere; only check it in a git repo.
-                if tracked is None:
-                    tracked = tracked_files(project) or []
-                hits = [item for item in tracked if item.rsplit("/", 1)[-1] == name]
-                if len(hits) != 1:
-                    continue
+            # Resolve by suffix against tracked files: a bare spawn.sh:12, or a path relative to a subfolder.
+            if tracked is None:
+                tracked = tracked_files(project)
+            if tracked is None:
+                if "/" in name or "\\" in name:
+                    bad.append("%s:%s (no such file)" % (name, match.group(2)))
+                continue  # A bare name outside a git repo may live anywhere.
+            suffix = name.replace("\\", "/")
+            while suffix.startswith("./"):
+                suffix = suffix[2:]
+            hits = [item for item in tracked if item == suffix or item.endswith("/" + suffix)]
+            if len(hits) == 1:
                 path = project / hits[0]
             else:
-                bad.append("%s:%s (no such file)" % (name, match.group(2)))
-                continue
+                if not hits and "/" in suffix:
+                    bad.append("%s:%s (no such file)" % (name, match.group(2)))
+                continue  # ambiguous, or a bare name that may live anywhere
         try:
             with open(path, "rb") as handle:
                 lines = sum(1 for _ in handle)
@@ -289,6 +332,10 @@ def bad_citations(report, project):
             bad.append("%s:%s (file has %d lines)" % (name, match.group(2) if last == first else
                                                        "%d-%d" % (first, last), lines))
     return bad
+
+
+# spawn.sh's own per-run hand-off files in the project (grok prompt copy, muse report), any version.
+HANDOFF = re.compile(r"(^|[/ ])\.(delegate|harness-subagent)-(brief|report)-[0-9a-f-]+\.md\"?$")
 
 
 def git_status(project):
@@ -344,9 +391,13 @@ def cmd_start(args):
         "resumed": bool(args.resume_id), "limit_retry": args.limit_retry,
         "tag": args.tag or None, "loop": args.loop or None, "round": args.round,
         "run": str(run), "project": args.project, "os": os_name(),
-        "read_only": args.read_only,
+        "read_only": args.read_only, "timeout_s": args.timeout,
     }
     started = time.time()
+    try:
+        merge_legacy()
+    except OSError as exc:
+        print("runs.py: could not merge the old harness-subagent ledger (%s)" % exc, file=sys.stderr)
     path, cool = active_cooloff(args.backend, args.model)
     if cool:
         # Honour the vendor's own reset: do not spend quota to learn the limit again.
@@ -369,6 +420,8 @@ def cmd_start(args):
             (run / "git-status-before.txt").write_text(before, encoding="utf-8")
     status = dict(identity, state="running", started=now_iso(started), started_epoch=started,
                   host=socket.gethostname(), pid=args.pid)
+    if args.winpid:
+        status["winpid"] = args.winpid  # Git Bash: pid is an MSYS pid, which native tools cannot see
     write_json(run / "status.json", status)
     append_ledger(dict(status, event="start"))
     return 0
@@ -405,12 +458,21 @@ def cmd_finish(args):
         # The CLI's own error streams first: a report that discusses rate limits is not one.
         cls = reg.classify(capture, errors)
         if cls == "no_verdict":
-            cls = reg.classify(capture, text)
+            cls = reg.classify(capture, text, errors=False)
+        policy = dict(reg.FAILURE_PATTERNS)["policy_refusal"]
+        if cls == "none" and args.exit != 0 and policy.search(errors):
+            cls = "policy_refusal"  # the CLI refused mid-run; a report it left is partial
     ended = time.time()
     reset_at, retryable = status.get("reset_at"), reg.RETRYABLE[cls]
+    login_note = ""
     if cls == "usage_limit" and args.reason != "cooloff":
         seconds = reg.reset_seconds(text, datetime.now().astimezone().replace(tzinfo=None))
-        if seconds is None:
+        login = read_text(run / "login-check.txt")
+        if seconds is None and login and dict(reg.FAILURE_PATTERNS)["auth_error"].search(login):
+            # Grok answered a stale login with "402 ... balance exhausted" (2026-12); its login check tells.
+            cls, retryable, seconds = "auth_error", False, None
+            login_note = login.strip().splitlines()[0][:200]
+        elif seconds is None:
             retryable = False  # Billing block or no stated reset: only the user can unblock it.
         else:
             reset_epoch = ended + seconds
@@ -424,9 +486,16 @@ def cmd_finish(args):
         except ValueError:
             pass
     started = status.get("started_epoch", ended)
+    slot_wait = 0.0
+    try:
+        slot_wait = float(json.loads(read_text(run / "supervise.json")).get("slot_wait_s") or 0)
+    except (ValueError, TypeError, AttributeError):
+        pass
+    # duration_s is the run itself; time queued for a concurrency slot is slot_wait_s.
     status.update(state="finished", failure_class=cls, retryable=retryable, reset_at=reset_at,
                   exit=args.exit, capture_status=capture, ended=now_iso(ended),
-                  duration_s=round(ended - started, 1), tokens=tokens_for(run, backend))
+                  duration_s=round(max(0.0, ended - started - slot_wait), 1), slot_wait_s=round(slot_wait, 1),
+                  tokens=tokens_for(run, backend))
     session = read_text(run / "session-id").strip()
     if session:
         status["session_id"] = session
@@ -434,12 +503,16 @@ def cmd_finish(args):
     if args.reason:
         status["supervise_reason"] = args.reason
     if cls in HINTS and capture != "usage-limit" and (retryable or cls not in ("provider_error", "transport_error")):
-        evidence = reg.evidence_line(cls, text)
+        evidence = reg.evidence_line(cls, errors if cls == "policy_refusal" else text)
         hint = HINTS[cls]
         if cls == "permission_error":
             hint %= ("Resume this session with --resume-id." if resumable(run)
                      else "This run saved no resumable session: spawn fresh.")
         append_warning(last, "failure class %s. %s%s" % (cls, hint, (" Evidence: " + evidence) if evidence else ""))
+    if login_note:
+        append_warning(last, "failure class auth_error, not a billing block: the %s login check says \"%s\". Ask the"
+                       " user to re-login to %s themselves, then resume this session with --resume-id."
+                       % (backend, login_note, backend))
     project = Path(status.get("project") or ".")
     if cls == "none":
         bad = bad_citations(read_text(last), project)
@@ -450,11 +523,17 @@ def cmd_finish(args):
     before = run / "git-status-before.txt"
     if status.get("read_only") and before.is_file():
         after = git_status(project)
-        if after is not None and after != read_text(before):
-            changed = sorted(set(after.splitlines()) ^ set(read_text(before).splitlines()))
+        changed = sorted(line for line in set((after or "").splitlines()) ^ set(read_text(before).splitlines())
+                         if not HANDOFF.search(line))
+        if after is not None and changed:
             status["project_changed"] = changed
-            append_warning(last, "this --read-only run changed git status in %s: %s. Another writer in the same tree"
-                           " can cause this too." % (project, "; ".join(changed[:10])))
+            others = [row for row in open_runs(0) if row.get("project") == status.get("project")
+                      and row.get("run") != str(run) and not row["_stale"]]
+            who = ("Other spawns active on this project: %s." % "; ".join(
+                "%s %s %s" % (row.get("backend"), row.get("model"), row.get("run")) for row in others[:5])
+                if others else "Another writer in the same tree can cause this too.")
+            append_warning(last, "this --read-only run changed git status in %s: %s. %s"
+                           % (project, "; ".join(changed[:10]), who))
     status.pop("started_epoch", None)
     write_json(run / "status.json", status)
     append_ledger(dict(status, event="end"))
@@ -532,18 +611,75 @@ def cmd_loops(args):
     return 0
 
 
-def cmd_active(args):
-    open_runs = {}
-    for row in load_ledger(args.days):
+def pid_alive(row):
+    """True or False when this machine can tell whether the run's spawn.sh lives, else None."""
+    if row.get("host") != socket.gethostname() or row.get("os") != os_name():
+        return None
+    if os.name == "nt":
+        if not isinstance(row.get("winpid"), int):
+            return None  # an MSYS pid alone means nothing to native Python
+        from supervise import win_process_alive
+        return win_process_alive(row["winpid"])
+    if not isinstance(row.get("pid"), int):
+        return None
+    try:
+        os.kill(row["pid"], 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        pass
+    return True
+
+
+def open_runs(days):
+    """Ledger start rows with no end, oldest first; _stale when the process is gone or far past its budget."""
+    rows = {}
+    for row in sorted(load_ledger(days), key=lambda item: item["_epoch"]):
         if row.get("event") == "start":
-            open_runs[row.get("run")] = row
+            rows[row.get("run")] = row
         elif row.get("event") == "end":
-            open_runs.pop(row.get("run"), None)
-    print("\t".join(("started", "age_min", "backend", "model", "host", "tag", "run")))
-    for row in sorted(open_runs.values(), key=lambda item: item["_epoch"]):
+            rows.pop(row.get("run"), None)
+    now = time.time()
+    for row in rows.values():
+        budget = (row.get("timeout_s") or 0) + STALE_GRACE
+        row["_stale"] = pid_alive(row) is False or now - row["_epoch"] > budget
+    return sorted(rows.values(), key=lambda item: item["_epoch"])
+
+
+def cmd_active(args):
+    print("\t".join(("started", "age_min", "state", "backend", "model", "host", "tag", "run")))
+    for row in open_runs(args.days):
         print("\t".join((row.get("started", ""), "%.0f" % ((time.time() - row["_epoch"]) / 60),
+                         "stale" if row["_stale"] else "running",
                          str(row.get("backend")), str(row.get("model")), str(row.get("host")),
                          str(row.get("tag") or "-"), str(row.get("run")))))
+    return 0
+
+
+def cmd_gc(args):
+    """Close stale runs: an end row (cancelled, reason orphaned), and status.json if it still says running."""
+    closed = 0
+    for row in open_runs(args.days):
+        if not row["_stale"]:
+            continue
+        record = {key: value for key, value in row.items() if not key.startswith("_")}
+        record.update(event="end", state="finished", failure_class="cancelled", retryable=False,
+                      reason="orphaned", supervise_reason="orphaned", ended=now_iso(), exit=None)
+        record.pop("started_epoch", None)
+        status_path = Path(str(row.get("run"))) / "status.json"
+        try:
+            status = json.loads(read_text(status_path))
+            if isinstance(status, dict) and status.get("state") == "running" and status.get("started") == row.get("started"):
+                status.update({key: record[key] for key in ("state", "failure_class", "retryable", "reason",
+                                                            "supervise_reason", "ended", "exit")})
+                status.pop("started_epoch", None)
+                write_json(status_path, status)
+        except (ValueError, OSError):
+            pass
+        append_ledger(record)
+        closed += 1
+        print("closed\t%s\t%s\t%s" % (row.get("started", ""), row.get("backend"), row.get("run")))
+    print("%d stale run(s) closed" % closed)
     return 0
 
 
@@ -557,6 +693,8 @@ def main():
         start.add_argument(name, default="")
     start.add_argument("--round", type=int)
     start.add_argument("--pid", type=int)
+    start.add_argument("--winpid", type=int, help="Windows pid of spawn.sh under Git Bash")
+    start.add_argument("--timeout", type=int)
     start.add_argument("--limit-retry", action="store_true")
     start.add_argument("--read-only", action="store_true")
     finish = sub.add_parser("finish", help="spawn.sh only")
@@ -567,14 +705,14 @@ def main():
     left.add_argument("--backend", required=True)
     left.add_argument("--model", required=True)
     for name, helptext in (("stats", "failure classes, durations and tokens"), ("loops", "rounds per --loop id"),
-                           ("active", "spawns started but not finished")):
+                           ("active", "spawns started but not finished"), ("gc", "close stale runs as cancelled")):
         view = sub.add_parser(name, help=helptext)
-        view.add_argument("--days", type=float, default=0 if name == "active" else 30)
+        view.add_argument("--days", type=float, default=0 if name in ("active", "gc") else 30)
         if name == "stats":
             view.add_argument("--by", choices=("backend", "model", "tag"), default="model")
     args = parser.parse_args()
     handler = {"start": cmd_start, "finish": cmd_finish, "stats": cmd_stats, "loops": cmd_loops,
-               "active": cmd_active,
+               "active": cmd_active, "gc": cmd_gc,
                "cooloff-left": lambda a: print(cooloff_left(a.backend, a.model)) or 0}[args.cmd]
     sys.exit(handler(args))
 

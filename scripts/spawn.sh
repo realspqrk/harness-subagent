@@ -30,7 +30,9 @@ normalizes into $RUN/last.md, and records $RUN/capture-status.txt
 retryable, reset_at, timing, tokens).
 Exit 75: refused before launch, because this CLI and model are cooling off
 after a usage limit with a stated reset, or no concurrency slot freed up.
-Python 3 is required. Resume uses --resume-id and a new run directory.
+Exit 143, 130, 129: cancelled by TERM, INT, HUP; status.json says cancelled.
+Python 3 is required. Resume uses --resume-id and a new run directory; a run
+directory that already holds a finished run is refused (exit 2).
 A usage limit that is not a credit, spend, or billing block and resets within
 24 hours waits once, then resumes that session, if the run saved session-id and
 session.json.
@@ -116,6 +118,11 @@ if command -v cygpath >/dev/null 2>&1; then
 fi
 BRIEF="$RUN/brief.md"
 [[ -s "$BRIEF" ]] || die "brief.md missing or empty: $BRIEF"
+# A rerun into a finished run dir overwrote the evidence of the first run (32 of 1,476 runs, 2026-12).
+# Resume never needs it: session_capture.py refuses to resume inside the original run dir.
+if [[ -f "$RUN/status.json" ]] && grep -Eq '"state": *"finished"' "$RUN/status.json"; then
+  die "run dir already holds a finished run: $RUN. Use a new run dir for every spawn (copy session-id and session.json there to resume)."
+fi
 
 # L2 children must not re-enter this script (parent relaunch arrives with the var unset).
 if [[ -n "${DELEGATOR_RUN-}" ]]; then
@@ -257,7 +264,7 @@ PROMPT_FILE="$RUN/prompt.md"
   # Headless grok ends the run at the first command that needs approval, often
   # after many minutes of work. Steer it to the file tools.
   if [[ "$BACKEND" == grok ]]; then
-    printf '\n\nThis run is headless: a command that needs approval is refused and ends the run. Read and write files with your file tools, including report.md. Run only the commands the task needs.'
+    printf '\n\nThis run is headless: a command that needs approval is refused and ends the run. Read and write files with your file tools, including report.md. Run only the commands the task needs. Do not download PDFs or other files. If a web page or a command needs approval, skip it and say so in the report.'
   fi
   printf '\n\nWrite report.md to %s before you exit. The first line is VERDICT followed by the result, in plain text.\n' "$REPORT_TARGET"
 } >"$PROMPT_FILE"
@@ -290,6 +297,9 @@ case "$BACKEND" in
     CMD+=(-m "$MODEL")
     if [[ -n "$EFFORT" ]]; then CMD+=(-c "model_reasoning_effort=$EFFORT"); fi
     CMD+=(--skip-git-repo-check --json)
+    # Since 0.169 Codex skips a project's .codex/ config and MCP servers until it is
+    # trusted (AGENTS.md still loads). --trust persists, like Grok's.
+    if [[ "$TRUST" -eq 1 ]]; then CMD+=(--trust); fi
     if ((${#IMAGES[@]})); then
       for img in "${IMAGES[@]}"; do
         CMD+=(-i "$img")
@@ -465,6 +475,9 @@ fi
 cd "$PROJECT"
 # status.json, the cool-off check and the local ledger (scripts/runs.py).
 start_args=(start --run "$RUN" --backend "$BACKEND" --model "$MODEL" --project "$PROJECT" --pid "$$")
+# Git Bash: $$ is an MSYS pid; runs.py active checks liveness with the Windows one.
+if [[ -r "/proc/$$/winpid" ]]; then start_args+=(--winpid "$(tr -d '\r\n' <"/proc/$$/winpid")"); fi
+if [[ -n "$TIMEOUT" ]]; then start_args+=(--timeout "$TIMEOUT"); fi
 if [[ -n "$EFFORT" ]]; then start_args+=(--effort "$EFFORT"); fi
 if [[ -n "$RESUME_ID" ]]; then start_args+=(--resume-id "$RESUME_ID"); fi
 if [[ -n "$TAG" ]]; then start_args+=(--tag "$TAG"); fi
@@ -479,10 +492,31 @@ if [[ "$start_ec" -eq 3 ]]; then
 elif [[ "$start_ec" -ne 0 ]]; then
   echo "spawn.sh: warning: run state unavailable (runs.py start exit $start_ec); the run is not in the ledger" >&2
 fi
+FINISHED=0
 runs_finish() {
+  FINISHED=1
   "$PYTHON" "$RUNS" finish --run "$RUN" --exit "$1" --reason "${2-}" >/dev/null ||
     echo "spawn.sh: warning: runs.py finish failed; status.json may be incomplete" >&2
 }
+# A parent that cancels the spawn with TERM, INT or HUP gets a finished ledger row (18 runs
+# stayed "running" for good, 2026-12). The CLI runs in the background (STEP_PID) so the
+# signal is handled at once. Killing the step ends a supervised tree: supervise.py watches
+# its parent and this pid. An unsupervised CLI may live on. SIGKILL cannot be trapped:
+# runs.py active marks such rows stale and runs.py gc closes them.
+STEP_PID=""
+on_signal() {
+  trap '' TERM INT HUP
+  if [[ -n "$STEP_PID" ]]; then kill -TERM "$STEP_PID" 2>/dev/null || true; fi
+  if [[ "$FINISHED" -eq 0 ]]; then
+    finalize_capture || true
+    printf '\n\nWARNING (spawn.sh): cancelled by %s before the CLI finished. Any report above is partial.\n' "$2" >>"$LAST"
+    runs_finish "$1" cancelled
+  fi
+  exit "$1"
+}
+trap 'on_signal 143 SIGTERM' TERM
+trap 'on_signal 130 SIGINT' INT
+trap 'on_signal 129 SIGHUP' HUP
 # claude -p --output-format json: the answer is .result; usage feeds the ledger.
 claude_text() {
   "$PYTHON" - "$RUN/claude.json" "$STDOUT" <<'PY' || cp -f "$RUN/claude.json" "$STDOUT"
@@ -542,25 +576,27 @@ run_cli() {
 }
 cli_ec=0
 capture_ec=0
-case "$BACKEND" in
-  claude)
-    run_cli "$PROMPT_FILE" "$RUN/claude.json" || cli_ec=$?
-    if [[ -e "$RUN/claude.json" ]]; then claude_text; fi
-    ;;
-  cursor)
-    run_cli "$PROMPT_FILE" "$STDOUT" || cli_ec=$?
-    ;;
-  grok|muse)
-    run_cli /dev/null "$STDOUT" || cli_ec=$?
-    ;;
-  codex|agy)
-    in=/dev/null
-    if [[ "$BACKEND" == codex ]]; then in="$PROMPT_FILE"; fi
-    run_cli "$in" - | session_data events 2>"$DIAG" && ps=("${PIPESTATUS[@]}") || ps=("${PIPESTATUS[@]}")
-    cli_ec="${ps[0]}"
-    capture_ec="${ps[1]}"
-    ;;
-esac
+CAPTURE_EC_FILE="$RUN/capture-exit.txt"
+rm -f "$CAPTURE_EC_FILE"
+step() {  # exit code: the CLI's; codex/agy also write the event capture's to CAPTURE_EC_FILE
+  case "$BACKEND" in
+    claude) run_cli "$PROMPT_FILE" "$RUN/claude.json" ;;
+    cursor) run_cli "$PROMPT_FILE" "$STDOUT" ;;
+    grok|muse) run_cli /dev/null "$STDOUT" ;;
+    codex|agy)
+      local in=/dev/null ps
+      if [[ "$BACKEND" == codex ]]; then in="$PROMPT_FILE"; fi
+      run_cli "$in" - | session_data events 2>"$DIAG" && ps=("${PIPESTATUS[@]}") || ps=("${PIPESTATUS[@]}")
+      printf '%s\n' "${ps[1]}" >"$CAPTURE_EC_FILE"
+      return "${ps[0]}"
+      ;;
+  esac
+}
+step </dev/null & STEP_PID=$!
+wait "$STEP_PID" || cli_ec=$?
+STEP_PID=""
+if [[ -s "$CAPTURE_EC_FILE" ]]; then capture_ec="$(tr -d '\r\n' <"$CAPTURE_EC_FILE")"; rm -f "$CAPTURE_EC_FILE"; fi
+if [[ "$BACKEND" == claude && -e "$RUN/claude.json" ]]; then claude_text; fi
 SUPERVISE_REASON=""
 if [[ -s "$RUN/supervise.json" ]]; then
   SUPERVISE_REASON="$("$PYTHON" -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("reason", ""))' "$RUN/supervise.json" 2>/dev/null || true)"
@@ -603,12 +639,24 @@ if [[ "$capture_ec" -ne 0 ]]; then
     blocked_capture 'session capture failed' "$(cat "$DIAG")"
   fi
   if [[ "$cli_ec" -eq 0 ]]; then cli_ec="$capture_ec"; fi
-elif [[ "$STOPPED" -eq 0 && -n "$RESUME_ID" && "$cli_ec" -ne 0 ]] && ! grep -qx 'usage-limit' "$STATUS"; then
+elif [[ "$STOPPED" -eq 0 && -n "$RESUME_ID" && "$cli_ec" -ne 0 ]] && ! grep -qx 'usage-limit' "$STATUS" \
+  && [[ "$("$PYTHON" "$REG" failure-class "$ERR" "$PROVIDER_ERRORS" 2>/dev/null)" != policy_refusal* ]]; then
+  # A safety refusal on a resume is not a broken resume: keep the report; runs.py classes it.
   blocked_capture 'exact resume failed' "CLI exit $cli_ec. $(cat "$ERR") Read preserved stdout.md/events.jsonl and the prior checkpoint; no fresh-thread fallback was launched."
+fi
+# Grok answered a stale login with "402 ... balance exhausted" (2026-12). Its documented
+# login check (registry.json "auth": grok models) tells runs.py whether it was a login.
+if [[ "$BACKEND" == grok ]] && grep -qx 'usage-limit' "$STATUS"; then
+  grok models >"$RUN/login-check.txt" 2>&1 </dev/null & check_pid=$!
+  for ((i = 0; i < 120; i++)); do kill -0 "$check_pid" 2>/dev/null || break; sleep 0.5; done
+  kill "$check_pid" 2>/dev/null || true
+  wait "$check_pid" 2>/dev/null || true
 fi
 # After every blocked_capture, which rewrites last.md.
 warn_untrusted
 runs_finish "$cli_ec" "$SUPERVISE_REASON"
+# Default signal handling again: a cancel during a limit-wait sleep must not wait for the sleep.
+trap - TERM INT HUP
 # A run the supervisor stopped (timeout, cancel) never waits for a limit reset.
 if [[ "$LIMIT_RETRY" -eq 0 && ( -z "$SUPERVISE_REASON" || "$SUPERVISE_REASON" == exit ) ]] && grep -qx 'usage-limit' "$STATUS" && [[ -s "$RUN/session-id" && -s "$RUN/session.json" ]]; then
   decision="$("$PYTHON" "$REG" limit "$LAST" "$STDOUT" "$ERR" "$PROVIDER_ERRORS" 2>/dev/null || true)"

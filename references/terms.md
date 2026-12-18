@@ -16,6 +16,8 @@ What each vendor's own pages say about running its CLI from a script or another 
 
 It runs the stock, unmodified CLI under your own login, one bounded task per spawn, through the CLI's documented headless flags. It reads only what the CLI prints or writes: its stdout, stderr, documented JSON events and the report file. It never reads, copies or moves credentials or OAuth tokens. It never automates a login. It never drives a CLI turn by turn as a model backend for another agent loop. When a vendor states a reset time, it leaves that CLI alone until then. It never retries hard, rotates accounts, or tries another model on the same limited plan. Routing new work to another vendor's CLI that you have your own login for is ordinary use, not a way around a limit. The cool-off file, the run ledger and the optional concurrency cap stay on your machine and only reduce load.
 
+What crosses from one vendor to another is the brief, the files it names, `AGENTS.md`, and skills. Chat transcripts, memories and session files stay inside the CLI that made them. That matches the carve-out in the [Interoperable Context letter](https://interoperable-context.org/letter) (2026-12-07), which has no spec yet. So this skill does not drive the warm turn protocols (`codex app-server`, `grok agent stdio`, `muse serve`, `agy server`, ACP), does not speak A2A to a CLI, and does not import or translate another CLI's transcript.
+
 Every vendor below forbids sharing an account or its credentials. Each user needs their own login.
 
 ## Anthropic: Claude Code
