@@ -30,6 +30,22 @@ You stay in your agent. It becomes the parent. For each task it picks a CLI, wri
 
 **Built for long autonomous runs.** Once the skill is loaded, the agent routes every step on its own, round after round, without asking: the build to one model, the review to another vendor, the screenshots to a third, the icons to an image model. `/delegate` is the same thing started by hand. If you miss Cursor's original idea of the best model for every step, this is probably the closest thing to it for terminal agents: [across vendors, on your own subscriptions](#the-cursor-idea-on-your-own-subscriptions).
 
+## What's new in 0.10
+
+- **Gemini Helium.** Google's new fast model (18 Dec 2026) succeeds Hydrogen at the same price and is now the `agy` pick for lookups and tests.
+- **X gets its own row.** `social` sends posts, threads, trends and breaking news to Grok, the only CLI that reads X directly (checked in a headless run). Research keeps Grok for the same reason.
+- **"Can every agent work in this repo?"** `health.sh --project . --live` checks each CLI for login (logged out vs. merely slow), billing blocks, quota and cool-offs, trust for that exact folder, and which rule files it will actually read. It then runs a tiny canary through each one. It exits non-zero when a CLI the router would pick is blocked.
+- **Backtested on 1,476 real runs.** Fixes for what actually went wrong:
+  - A cancelled spawn records its end, and `runs.py gc` closes orphans.
+  - A Grok "402" that is really an expired login now says to log in again.
+  - Provider safety refusals get their own class.
+  - A finished run directory is never reused.
+  - Queued spawns see a new cool-off at once.
+  - The read-only and citation warnings stop crying wolf.
+- **Loop discipline.** Fan-outs run in waves with a quota check between them. Review loops get a severity floor and stop at round 5 with the trend. Numbered "Done when" checks are answered one by one.
+- **Matrix refresh.** Five research lanes: benchmarks, vendor docs, users on X, architecture trends, and popular repos. Astra now leads design, and Grok leaves long features, because headless Grok can't run tests. Evidence is in [references/routing.md](references/routing.md).
+- **Context sharing between agents.** The brief is the portable unit: the task, the files, `AGENTS.md` and skills, never another agent's transcript. That is the same line the [Interoperable Context](https://interoperable-context.org/letter) letter draws.
+
 ## How a task gets routed
 
 ```text
