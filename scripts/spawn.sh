@@ -709,12 +709,17 @@ if [[ "$SUPERVISE_REASON" == timeout || "$SUPERVISE_REASON" == cancelled ]]; the
 if [[ "$capture_ec" -ne 0 ]]; then
   if [[ "$STOPPED" -eq 0 ]] && ! grep -qx 'usage-limit' "$STATUS"; then
     blocked_capture 'session capture failed' "$(cat "$DIAG")"
+  elif [[ "$STOPPED" -eq 0 ]]; then
+    # Keep the limit report, and say why no automatic resume follows.
+    printf '\n\nWARNING (spawn.sh): session capture failed: %s No automatic resume: the saved session id may not be the thread that ran.\n' "$(tr -d '\r' <"$DIAG")" >>"$LAST"
+    printf 'spawn.sh: session capture failed: %s\n' "$(tr -d '\r' <"$DIAG")" >&2
   fi
   if [[ "$cli_ec" -eq 0 ]]; then cli_ec="$capture_ec"; fi
 elif [[ "$STOPPED" -eq 0 && -n "$RESUME_ID" && "$cli_ec" -ne 0 ]] && ! grep -qx 'usage-limit' "$STATUS" \
-  && [[ ! "$("$PYTHON" "$REG" failure-class --terminal "$RUN/terminal-error.log" "$ERR" "$PROVIDER_ERRORS" 2>/dev/null)" =~ ^(policy_refusal|usage_limit) ]]; then
-  # A safety refusal or a final limit on a resume is not a broken resume: keep the report;
-  # runs.py classes it.
+  && [[ ! "$("$PYTHON" "$RUNS" class --run "$RUN" --exit "$cli_ec" 2>/dev/null)" =~ ^(policy_refusal|usage_limit) ]]; then
+  # A safety refusal or a limit on a resume is not a broken resume: keep the report. The class is
+  # the one runs.py finish records (runs.py class), so the two never disagree: a saved VERDICT
+  # with a limit only on stderr is "none" there, and this diagnostic stays.
   blocked_capture 'exact resume failed' "CLI exit $cli_ec. $(cat "$ERR") Read preserved stdout.md/events.jsonl and the prior checkpoint; no fresh-thread fallback was launched."
 fi
 # Grok answered a stale login with "402 ... balance exhausted" (2026-12). Its documented

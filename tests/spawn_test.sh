@@ -652,6 +652,31 @@ else
   fail_msg "policy refusal (fresh=$fresh_class resume=$(field "$run" failure_class) last=$(head -c 300 "$run/last.md") err=$err)"
 fi
 
+# Review r5 R5-1: on a resume, the exact-resume diagnostic and finish make one decision. A saved
+# VERDICT with a 429 on stderr only (no final error event) keeps the diagnostic, usage_limit and the
+# 2 h cool-off; so does a retried 429 followed by a fatal persistence error.
+for fixture in codex-resume-verdict-stderr-429 codex-resume-429-then-persist-error; do
+  new_run
+  cp "$codex_seed/session-id" "$codex_seed/session.json" "$run/"
+  run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/$fixture" "$BASH_BIN" "$SPAWN" --model Astra --project "$ROOT" --run "$run" \
+    --resume-id 0b7e7c6e-1f2a-4c3d-9e8f-123456789abc --no-limit-wait
+  cool_reset="$("$PYTHON" - "$DELEGATOR_STATE/cooloff" <<'PY'
+import json, sys
+from datetime import datetime
+from pathlib import Path
+found = [json.loads(p.read_text(encoding="utf-8")) for p in Path(sys.argv[1]).glob("codex--*.json")]
+print(int(datetime.fromisoformat(found[0]["reset_at"]).timestamp() - datetime.now().timestamp()) if found else -1)
+PY
+)"
+  want_cool=1; [[ "$fixture" == codex-resume-verdict-stderr-429 && "$cool_reset" -lt 7000 ]] && want_cool=0
+  if [[ "$ec" -ne 0 && "$(cat "$run/last.md")" == *"exact resume failed"* && "$(field "$run" failure_class)" == usage_limit && "$want_cool" == 1 ]]; then
+    ok "codex resume ($fixture): the exact-resume diagnostic stays; usage_limit and its cool-off are kept"
+  else
+    fail_msg "resume $fixture (exit=$ec class=$(field "$run" failure_class) cool=$cool_reset last=$(head -c 300 "$run/last.md"))"
+  fi
+  rm -f "$DELEGATOR_STATE"/cooloff/codex--*
+done
+
 # A retried 429, then a safety refusal that ends the turn: the final error wins (review 2026-12-18).
 # Before, the 429 made it a usage limit and the wrapper waited and resumed the refused task.
 new_run
@@ -744,6 +769,29 @@ if [[ "$ec" -ne 0 && "$err" != *"waiting"* && ! -e "$run/wait-run.txt" && "$(cat
   ok "codex: a failed session capture blocks the automatic resume; the failure and the cool-off stay"
 else
   fail_msg "conflicting ids then 429 (exit=$ec err=$err class=$(field "$run" failure_class) last=$(cat "$run/last.md" 2>/dev/null))"
+fi
+rm -f "$DELEGATOR_STATE"/cooloff/codex--*
+
+# Review r5 R5-3: with no report saved, the limit report also names the failed session capture.
+new_run
+run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/codex-conflict-then-429-noreport" DELEGATOR_WAIT_BUFFER=0 "$BASH_BIN" "$SPAWN" --model Astra --project "$ROOT" --run "$run"
+if [[ "$err" != *"waiting"* && ! -e "$run/wait-run.txt" && "$(field "$run" failure_class)" == usage_limit \
+   && "$(cat "$run/last.md")" == *"session capture failed"*"conflicting identities"*"No automatic resume"* \
+   && "$err" == *"session capture failed"* && -n "$(ls "$DELEGATOR_STATE/cooloff" 2>/dev/null | grep '^codex--.*\.json$' || true)" ]]; then
+  ok "codex: a limit run with a failed session capture says so in last.md; no resume, cool-off kept"
+else
+  fail_msg "conflict without report (class=$(field "$run" failure_class) err=$err last=$(cat "$run/last.md" 2>/dev/null))"
+fi
+rm -f "$DELEGATOR_STATE"/cooloff/codex--*
+
+# Review r5 R5-4: the limit and its reset on two lines of one final error: the evidence keeps both.
+new_run
+run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/codex-final-429-two-lines" "$BASH_BIN" "$SPAWN" --model Astra --project "$ROOT" --run "$run" --no-limit-wait
+two_evidence="$(cat "$DELEGATOR_STATE"/cooloff/codex--*.json 2>/dev/null | "$PYTHON" -c 'import json, sys; print(json.load(sys.stdin).get("evidence", ""))' 2>/dev/null || true)"
+if [[ "$two_evidence" == *"too many requests"*"Try again in 2h"* ]]; then
+  ok "codex: limit and reset on separate lines: the cool-off evidence keeps both"
+else
+  fail_msg "two-line limit evidence ($two_evidence)"
 fi
 rm -f "$DELEGATOR_STATE"/cooloff/codex--*
 

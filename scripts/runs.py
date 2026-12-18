@@ -529,6 +529,29 @@ def queued_seconds(run, ended):
     return 0.0
 
 
+def failure_decision(run, exit_code):
+    """The failure class of a run the CLI ended itself, from what it left in the run dir right now.
+    One decision for `runs.py finish` and for spawn.sh's exact-resume diagnostic (`runs.py class`),
+    so the two cannot disagree. Returns (class, capture, terminal, final, errors, text)."""
+    capture = read_text(run / "capture-status.txt").strip()
+    # The CLI's final error event (session_capture.py), apart from errors it retried before it.
+    terminal = read_text(run / "terminal-error.log")
+    final = reg.terminal_class(terminal)
+    errors = "\n".join(read_text(run / name) for name in ("stderr.log", "provider-errors.log"))
+    text = read_text(run / "stdout.md") + "\n" + errors
+    if capture == "usage-limit":
+        text += "\n" + read_text(run / "last.md")
+    # The CLI's own error streams first: a report that discusses rate limits is not one. The error
+    # that ended the run (terminal-error.log) outranks an earlier one the CLI retried.
+    cls = reg.classify(capture, errors, terminal=terminal)
+    if cls == "no_verdict" and final is None:
+        cls = reg.classify(capture, text, errors=False)
+    policy = dict(reg.FAILURE_PATTERNS)["policy_refusal"]
+    if cls == "none" and exit_code != 0 and policy.search(errors):
+        cls = "policy_refusal"  # the CLI refused mid-run; a report it left is partial
+    return cls, capture, terminal, final, errors, text
+
+
 def cmd_finish(args):
     run = Path(args.run)
     try:
@@ -549,25 +572,9 @@ def cmd_finish(args):
             print(note, file=sys.stderr)
             args.reason = "slot-timeout"
         status["cooloff"] = True
-    capture = read_text(run / "capture-status.txt").strip()
-    # The CLI's final error event (session_capture.py), apart from errors it retried before it.
-    terminal = read_text(run / "terminal-error.log")
-    final = reg.terminal_class(terminal)
-    errors = "\n".join(read_text(run / name) for name in ("stderr.log", "provider-errors.log"))
-    text = read_text(run / "stdout.md") + "\n" + errors
-    if capture == "usage-limit":
-        text += "\n" + read_text(run / "last.md")
+    cls, capture, terminal, final, errors, text = failure_decision(run, args.exit)
     cls = {"timeout": "timeout", "slot-timeout": "slot_timeout", "cancelled": "cancelled", "resume-refused": "setup_error",
-           "slot-error": "setup_error", "cooloff": "usage_limit"}.get(args.reason)
-    if not cls:
-        # The CLI's own error streams first: a report that discusses rate limits is not one. The error
-        # that ended the run (terminal-error.log) outranks an earlier one the CLI retried.
-        cls = reg.classify(capture, errors, terminal=terminal)
-        if cls == "no_verdict" and final is None:
-            cls = reg.classify(capture, text, errors=False)
-        policy = dict(reg.FAILURE_PATTERNS)["policy_refusal"]
-        if cls == "none" and args.exit != 0 and policy.search(errors):
-            cls = "policy_refusal"  # the CLI refused mid-run; a report it left is partial
+           "slot-error": "setup_error", "cooloff": "usage_limit"}.get(args.reason) or cls
     ended = time.time()
     reset_at, retryable = status.get("reset_at"), reg.RETRYABLE[cls]
     login_note = ""
@@ -576,7 +583,7 @@ def cmd_finish(args):
         source = reg.limit_text(text, terminal, now)
         seconds = reg.reset_seconds(source, now)
         # The cool-off quotes the diagnostic its reset came from, not an earlier retried 429.
-        evidence = ((reg.evidence_line(cls, reg.terminal_text(terminal)) or reg.terminal_message(terminal))
+        evidence = ((reg.limit_lines(reg.terminal_text(terminal)) or reg.terminal_message(terminal))
                     if source is terminal else reg.evidence_line(cls, text))
         if seconds is None and read_text(run / "login-confirmed.txt").strip():
             # Grok answered a stale login with "402 ... balance exhausted" (2026-12). spawn.sh writes
@@ -854,6 +861,9 @@ def main():
     finish.add_argument("--run", required=True)
     finish.add_argument("--exit", type=int, required=True)
     finish.add_argument("--reason", default="", help="supervise.json reason: timeout, slot-timeout, cancelled")
+    decide = sub.add_parser("class", help="spawn.sh only: the failure class finish would record now")
+    decide.add_argument("--run", required=True)
+    decide.add_argument("--exit", type=int, required=True)
     left = sub.add_parser("cooloff-left", help="spawn.sh only: seconds until a cool-off ends, 0 if none")
     left.add_argument("--backend", required=True)
     left.add_argument("--model", required=True)
@@ -866,6 +876,7 @@ def main():
     args = parser.parse_args()
     handler = {"start": cmd_start, "finish": cmd_finish, "stats": cmd_stats, "loops": cmd_loops,
                "active": cmd_active, "gc": cmd_gc,
+               "class": lambda a: print(failure_decision(Path(a.run), a.exit)[0]) or 0,
                "cooloff-left": lambda a: print(cooloff_left(a.backend, a.model)) or 0}[args.cmd]
     sys.exit(handler(args))
 

@@ -586,6 +586,11 @@ class Health(unittest.TestCase):
         refused = readiness.classify_canary("agy", 3, dict(done, failure_class="no_verdict"), "", "", facts, "R",
                                             terminal='{"message": "model gemini-4-neon is not recognized as a known model"}\n')
         self.assertEqual(refused["verdict"], "blocked", refused)
+        # Review r5 R5-2: a refusal in a sibling field or a nested error object is still a refusal.
+        for terminal in ('{"message": "Invalid argument", "details": "model gemini-4-neon is not recognized as a known model"}\n',
+                         '{"message": "Invalid argument", "error": {"message": "model gemini-4-neon is not recognized as a known model"}}\n'):
+            refused = readiness.classify_canary("agy", 3, dict(done, failure_class="no_verdict"), "", "", facts, "R", terminal=terminal)
+            self.assertEqual(refused["verdict"], "blocked", (terminal, refused))
         # Review finding 12: an unfinished run is inconclusive with a reason, never "blocked: None".
         running = readiness.classify_canary("codex", None, {"state": "running"}, "", "", facts, "R", timed_out=True)
         self.assertEqual(running["verdict"], "inconclusive")

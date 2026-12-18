@@ -210,23 +210,39 @@ def terminal_message(terminal):
 
 
 def terminal_text(terminal):
-    """The final error's diagnostic text, one field per line: a JSON object's "message" (else its string
-    values, each on its own line), a plain line as is. A pattern then cannot run from one field's key
-    into the next field ({"model": "x", "message": "Conversation not found"} is no model refusal)."""
+    """The final error's diagnostic text, one value per line: every string value of a JSON error, nested
+    objects and lists included (message, details, error.message), never a key; a plain line as is.
+    A pattern then matches within one value, never from one field into the next
+    ({"model": "x", "message": "Conversation not found"} is no model refusal)."""
     out = []
+
+    def walk(value):
+        if isinstance(value, str):
+            out.extend(part for part in value.splitlines() if part.strip())
+        elif isinstance(value, dict):
+            for item in value.values():
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
     for line in (terminal or "").splitlines():
         try:
             data = json.loads(line)
         except ValueError:
             data = None
-        if isinstance(data, dict):
-            if isinstance(data.get("message"), str):
-                out.append(data["message"])
-            else:
-                out += [v for v in data.values() if isinstance(v, str)]
+        if isinstance(data, (dict, list)):
+            walk(data)
         elif line.strip():
             out.append(line)
     return "\n".join(out)
+
+
+def limit_lines(text):
+    """The lines of one error that state the limit or its reset, joined: the evidence a cool-off quotes."""
+    keep = [line.strip() for line in text.splitlines()
+            if LIMIT.search(line) or RELATIVE.search(line) or re.search(r"(?i)retry-after|\bresets?\b", line)]
+    return " / ".join(keep)[:300]
 
 
 def classify(capture_status, text, errors=True, terminal=""):
