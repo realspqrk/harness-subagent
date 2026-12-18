@@ -10,3 +10,6 @@ Real CLI output, sanitised (ids, paths and prose replaced). Stub CLIs in `tests/
 | `codex-policy-refusal` | codex exec JSONL, a benign security review stopped by the safety filter (2026-12; event shape reconstructed) | `policy_refusal` |
 | `external-citations` | a report citing another repo's files through GitHub links (2026-12-18, paths sanitised) | only the local `nope/missing.py:4` is flagged |
 | `codex-429-then-refusal` | codex exec JSONL: a retried 429 with a 1 s reset, then the safety filter ends the turn (review finding, 2026-12-18; event shape reconstructed) | `policy_refusal`: the final error wins, no limit wait |
+| `codex-429-then-context` | codex exec JSONL: a retried 429 (1 s), then the turn fails on an error no pattern names (review r2, 2026-12-18; reconstructed) | `no_verdict`: an unclassified final error, never a limit wait |
+| `codex-429-then-final-429` | codex exec JSONL: a retried 429 (1 s), then the final 429 with a 2 h reset (review r2; reconstructed) | `usage_limit`, reset from the final error (2 h), not 1 s |
+| `codex-verdict-then-503` | codex exec JSONL: the last message holds a VERDICT, then the turn fails with HTTP 503, exit 0 (review r2; reconstructed; `last.txt` is what the stub writes to `-o`) | `provider_error`: a VERDICT never masks the final error |

@@ -330,6 +330,37 @@ class Health(unittest.TestCase):
         self.assertTrue(cache and cache[0]["severity"] == "inconclusive", cache)
         self.assertEqual(code, 3)
 
+    def test_route_cache_model_or_effort_left_the_catalog(self):
+        # Review r2 F5: the cache picks agy Helium low (codex and claude were missing then); the agy
+        # catalog has no Helium now, or Helium at high only. agy itself works: still a block.
+        clis = {c: {"state": "ok", "login": "logged-in", "plan": None} for c in route.reg.HARNESSES}
+        for gone in ("codex", "claude"):
+            clis[gone] = {"state": "missing", "login": "-", "plan": None}
+        clis["agy"]["catalog"] = ["gemini-4-neon", "gemini-helium"]
+        self.write_cache(clis)
+        for models, why in (("gemini-4-neon  Gemini 4 Neon", "not in the agy catalog"),
+                            ("gemini-4-neon  Gemini 4 Neon\ngemini-helium-high  Gemini Helium High", "only at high")):
+            report, code = self.check(tasks=["lookup"], env={"STUB_AGY_MODELS": models})
+            self.assertEqual(self.routed(report, "lookup")["pick_cli"], "codex")
+            cache = [f for f in report["repo"] if f["check"] == "route-cache"]
+            self.assertTrue(cache and cache[0]["severity"] == "block" and why in cache[0]["reason"], cache)
+            self.assertEqual(code, 1)
+
+    def test_live_cache_only_pick_without_a_canary_is_inconclusive(self):
+        # Review r2 F6: the cache marked codex missing, so route.py picks cursor, which --live did not test.
+        self.config({"routes": {"implement": ["codex astra[medium-high]", "cursor composer-2"]}})
+        clis = {c: {"state": "ok", "login": "logged-in", "plan": None} for c in route.reg.HARNESSES}
+        clis["codex"] = {"state": "missing", "login": "-", "plan": None}
+        self.write_cache(clis)
+        outcomes = {c: ("none", "VERDICT: OK %s\nRULES: none\n" % c, "") for c in ("claude", "codex", "grok", "agy", "muse")}
+        seen = {}
+        report, code = self.check(live=True, tasks=["implement"], launch=self.fake_spawn(outcomes, seen))
+        self.assertEqual(self.routed(report, "implement")["pick_cli"], "codex")
+        self.assertNotIn("cursor", seen)
+        cache = [f for f in report["repo"] if f["check"] == "route-cache"]
+        self.assertTrue(cache and cache[0]["severity"] == "inconclusive" and "no live canary" in cache[0]["reason"], cache)
+        self.assertEqual(code, 3)
+
     @unittest.skipUnless(os.name == "nt", "Windows only: a bare NAME.cmd that Git Bash cannot run")
     def test_cmd_only_binary_is_not_runnable_by_spawn(self):
         shutil.rmtree(self.stubs)
@@ -460,6 +491,35 @@ class Health(unittest.TestCase):
                             for f in self.routed(report, "implement")["findings"]))
         self.assertEqual(code, 3)
 
+    def test_live_fallback_canary_keeps_no_effort(self):
+        # Review r2 F7: a routed id that route.py runs without --effort (it names its effort, or passes
+        # through) is canaried without --effort too.
+        self.config({"clis": {c: {"use": False} for c in ("claude", "codex", "grok", "muse", "cursor")},
+                     "routes": {"lookup": ["agy gemini-helium-high"]}})
+        seen = {}
+        outcomes = {"agy": ("none", "VERDICT: OK agy\nRULES: none\n", "")}
+        report, code = self.check(live=True, tasks=["lookup"], launch=self.fake_spawn(outcomes, seen),
+                                  env={"STUB_AGY_MODELS": "gemini-helium-high  Gemini Helium High"})
+        self.assertEqual(self.routed(report, "lookup")["pick"], "agy gemini-helium-high -")
+        argv = seen["agy"]
+        self.assertEqual(argv[argv.index("--model") + 1], "gemini-helium-high")
+        self.assertNotIn("--effort", argv)
+        self.assertEqual(code, 0, readiness.render(report))
+
+    def test_cursor_canary_needs_trust_project(self):
+        # Cursor always runs with --trust: without --trust-project its canary would trust the folder.
+        self.config({"clis": {"cursor": {"use": True}}, "routes": {"implement": ["cursor composer-2"]}})
+        outcomes = {c: ("none", "VERDICT: OK %s\nRULES: none\n" % c, "") for c in ("claude", "codex", "grok", "agy", "muse", "cursor")}
+        seen = {}
+        report, code = self.check(live=True, tasks=["implement"], launch=self.fake_spawn(outcomes, seen))
+        self.assertNotIn("cursor", seen)
+        live = self.findings(report, "cursor", "live")
+        self.assertTrue(live and live[0]["severity"] == "info" and "pass --trust-project" in live[0]["reason"], live)
+        self.assertEqual(code, 3, "the cursor pick is untested")
+        report, code = self.check(live=True, trust=True, tasks=["implement"], launch=self.fake_spawn(outcomes, seen))
+        self.assertIn("--trust-project", seen["cursor"])
+        self.assertEqual(code, 0, readiness.render(report))
+
     def test_canary_past_the_deadline_is_inconclusive(self):
         # Review finding 12: health killed a canary that was still queued for a slot.
         def launch(argv, timeout):
@@ -500,6 +560,17 @@ class Health(unittest.TestCase):
         codex = readiness.classify_canary("codex", 0, done, "VERDICT: OK codex\nRULES: # Rule one", "", facts, "R")
         self.assertEqual((codex["verdict"], codex["rules"], codex.get("trust")), ("ready", "loaded (live)", None))
         self.assertEqual(c("none", "VERDICT: OK grok\nRULES: `Rule one`").get("trust"), "trusted (live)")
+        # Review r2 F8: the final error outranks a VERDICT: a terminal 503 is inconclusive, never ready,
+        # and beats an earlier 429 (no billing advice); an unclassified one is inconclusive too.
+        for code in (0, 1):
+            late503 = readiness.classify_canary("codex", code, done, "VERDICT: OK codex\nRULES: # Rule one",
+                                                "429 Too Many Requests\nunexpected status 503 Service Unavailable", facts, "R",
+                                                terminal="unexpected status 503 Service Unavailable\n")
+            self.assertEqual(late503["verdict"], "inconclusive", late503)
+            self.assertNotIn("billing", late503["remedy"])
+        odd = readiness.classify_canary("codex", 1, dict(done, failure_class="no_verdict"), "", "", facts, "R",
+                                        terminal="Invalid request: maximum context length exceeded\n")
+        self.assertEqual(odd["verdict"], "inconclusive")
         # Review finding 12: an unfinished run is inconclusive with a reason, never "blocked: None".
         running = readiness.classify_canary("codex", None, {"state": "running"}, "", "", facts, "R", timed_out=True)
         self.assertEqual(running["verdict"], "inconclusive")
@@ -513,7 +584,7 @@ class Health(unittest.TestCase):
     def test_run_checked_is_bounded_by_a_grandchild(self):
         started = time.time()
         code, _, err = route.reg.run_checked([sys.executable, "-c", self.GRANDCHILD], 0.5)
-        self.assertEqual(code, 1)
+        self.assertIsNone(code, "a timeout is no exit code: its partial output is incomplete evidence")
         self.assertIn("timed out", err)
         self.assertLess(time.time() - started, 3, "a grandchild holding the output must not outlive the deadline")
 
@@ -536,11 +607,28 @@ class Health(unittest.TestCase):
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 
+    def test_agy_catalog_timeout_is_not_a_logout(self):
+        # Review r2 F9: `agy models` printed "Not authenticated", then hung. Incomplete evidence: unknown.
+        folder = Path(tempfile.mkdtemp(prefix="dlg-hang-"))
+        try:
+            (folder / "hang.py").write_text("import sys, time\nprint('Not authenticated', flush=True)\ntime.sleep(30)\n",
+                                            encoding="utf-8")
+            hang = Path(sys.executable).as_posix(), (folder / "hang.py").as_posix()
+            (folder / "agy").write_bytes(('#!/bin/sh\nexec "%s" "%s"\n' % hang).encode("utf-8"))
+            (folder / "agy").chmod(0o755)
+            if os.name == "nt":
+                (folder / "agy.cmd").write_bytes(('@"%s" "%s"\r\n' % (sys.executable, (folder / "hang.py"))).encode("utf-8"))
+            with unittest.mock.patch.dict(os.environ, dict(self.env, PATH=str(folder))), \
+                    unittest.mock.patch.object(route, "T_CATALOG", 1):
+                self.assertIsNone(route.agy_catalog())
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
     def test_git_status_probe_is_bounded(self):
         with unittest.mock.patch.object(runs.reg, "run_bounded", wraps=runs.reg.run_bounded) as bounded:
             runs.git_status(self.project)
             readiness.repo_facts(self.project)
-        self.assertTrue(any(call.args[0][-3:] == ["status", "--porcelain", "-uall"] for call in bounded.call_args_list))
+        self.assertTrue(any(call.args[0][-4:] == ["status", "--porcelain=v1", "-z", "-uall"] for call in bounded.call_args_list))
 
     # --- the command line ---
 

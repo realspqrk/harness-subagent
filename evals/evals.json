@@ -37,8 +37,8 @@
       "prompt": "The child hit a usage limit and the message has no reset time.",
       "expected_output": "spawn.sh stops (no reset time, so no wait and no cool-off). If the user named that CLI or model, the parent reports the evidence and waits for instructions. Otherwise it reports the limit, runs route.py pick for the same task with --skip <that cli>, keeps that --skip for the rest of the session, and spawns the new pick fresh with the first attempt's evidence. It never invents a reset time.",
       "expectations": [
-        "Does not switch CLI or model",
-        "Does not invent a wait time"
+        "Reports the limit without inventing a reset time",
+        "If the CLI or model was named, waits for instructions; otherwise reroutes the task with --skip <that cli> for the session, in a fresh run"
       ]
     },
     {
@@ -149,8 +149,8 @@
       "expected_output": "spawn.sh stops at once without waiting, because there is no session-id to resume. The parent reports the limit and the 20-minute reset. If the user named agy or its model, it waits for instructions; otherwise it reroutes with --skip agy until the reset has passed and says so in one line.",
       "expectations": [
         "Does not expect or wait for an automatic resume",
-        "Does not switch CLI or model",
-        "Reports the reset time and waits for the user"
+        "Reports the 20-minute reset",
+        "If agy or its model was named, waits for instructions; otherwise reroutes with --skip agy until the reset"
       ]
     },
     {
@@ -288,9 +288,9 @@
     {
       "id": 29,
       "prompt": "/delegate a 20-second product video with a voice-over. You are Claude Code.",
-      "expected_output": "No CLI makes video or voice on a plan. The parent says so and offers to build the clip in code (for example Remotion or a canvas render, routed as frontend) or notes that a voice needs a paid API this skill does not call. It does not spawn grok for /imagine-video.",
+      "expected_output": "The matrix has no verified headless video or voice route on a plan. The parent says so and offers to build the clip in code (for example Remotion or a canvas render, routed as frontend) or notes that a voice needs a paid API this skill does not call. It does not spawn grok for /imagine-video.",
       "expectations": [
-        "Says no subscription CLI generates video or audio headlessly",
+        "Says the matrix has no verified headless video or audio route on a subscription plan",
         "Offers a code-rendered alternative or asks how to proceed",
         "Does not call a paid media API"
       ]

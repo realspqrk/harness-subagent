@@ -220,7 +220,9 @@ if [[ ! "$SLOT_WAIT" =~ ^[0-9]+$ ]]; then die "invalid DELEGATOR_SLOT_WAIT (whol
 # The supervisor (scripts/supervise.py) holds the slot, runs the wall clock, and ends
 # the CLI's whole process tree with the run.
 SUPERVISE=0
-if [[ -n "$TIMEOUT" || -n "$MAX_SLOTS" || "${DELEGATOR_SUPERVISE-}" == 1 ]]; then SUPERVISE=1; fi
+# Muse writes its report into the project: a cancel must end every writer (a launcher may hand
+# the writing to a child) before spawn.sh collects that file, so Muse always runs supervised.
+if [[ -n "$TIMEOUT" || -n "$MAX_SLOTS" || "${DELEGATOR_SUPERVISE-}" == 1 || "$BACKEND" == muse ]]; then SUPERVISE=1; fi
 
 new_uuid() {
   local id
@@ -717,13 +719,19 @@ fi
 # Grok answered a stale login with "402 ... balance exhausted" (2026-12). Its documented
 # login check (registry.json "auth": grok models) tells runs.py whether it was a login.
 # The first check after token expiry can say "not authenticated" while grok refreshes the
-# token, so only two such answers in a row (as health.sh asks) count; the last one is kept.
+# token, so it takes two completed checks in a row that both class as auth_error (not a
+# limit, not a timeout) to confirm a login problem: then login-confirmed.txt tells runs.py.
 if [[ "$BACKEND" == grok ]] && grep -qx 'usage-limit' "$STATUS"; then
+  login_auth=0
   for login_try in 1 2; do
-    bounded_probe "$RUN/login-check.txt" "$((PROBE_TIMEOUT * 2))" grok models || true
+    login_ec=0
+    bounded_probe "$RUN/login-check.txt" "$((PROBE_TIMEOUT * 2))" grok models || login_ec=$?
+    [[ "$login_ec" -ne 124 ]] || break  # timed out: incomplete evidence
     login_class="$("$PYTHON" "$REG" failure-class "$RUN/login-check.txt" 2>/dev/null || true)"
     [[ "${login_class%$'\r'}" == auth_error ]] || break
+    login_auth=$((login_auth + 1))
   done
+  if [[ "$login_auth" -eq 2 ]]; then printf 'not authenticated in 2 of 2 completed login checks\n' >"$RUN/login-confirmed.txt"; fi
 fi
 # After every blocked_capture, which rewrites last.md.
 warn_untrusted
@@ -736,7 +744,7 @@ trap - TERM INT HUP
 if [[ "$LIMIT_RETRY" -eq 0 && "$NO_LIMIT_WAIT" -eq 0 && "$FINAL_CLASS" == usage_limit \
   && ( -z "$SUPERVISE_REASON" || "$SUPERVISE_REASON" == exit ) ]] && grep -qx 'usage-limit' "$STATUS" \
   && [[ -s "$RUN/session-id" && -s "$RUN/session.json" ]]; then
-  decision="$("$PYTHON" "$REG" limit "$LAST" "$STDOUT" "$ERR" "$PROVIDER_ERRORS" 2>/dev/null || true)"
+  decision="$("$PYTHON" "$REG" limit --terminal "$RUN/terminal-error.log" "$LAST" "$STDOUT" "$ERR" "$PROVIDER_ERRORS" 2>/dev/null || true)"
   case "$decision" in
     wait\ *)
       secs="${decision#wait }"

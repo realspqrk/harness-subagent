@@ -101,7 +101,7 @@ You stay in your agent. It becomes the parent. For each task it picks a CLI, wri
 
 **How to read it.** `Astra med–xhigh` means GPT-6.3 Astra at `medium` for an easy instance of the task, `high` for a normal one, and `xhigh` for a hard one. A `*` marks an opt-in pick, skipped unless you allow it. Each row prefers a different vendor for its fallbacks, so a missing CLI never leaves a task without a pick.
 
-The ranks come from three kinds of evidence, read in December 2026: independent benchmarks (Terminal-Bench, SWE-style suites, LiveBench, Artificial Analysis and Arena leaderboards), each vendor's own guidance on which model and effort to use for what, and what experienced users report from daily work. Sources per row are in [references/routing.md](references/routing.md). Media rows list only what a CLI makes on your plan; video and audio need paid APIs today, so they are [left out](references/routing.md#not-in-the-matrix). Model ids, prices, and efforts are in [references/models.md](references/models.md).
+The ranks come from three kinds of evidence, read in December 2026: independent benchmarks (Terminal-Bench, SWE-style suites, LiveBench, Artificial Analysis and Arena leaderboards), each vendor's own guidance on which model and effort to use for what, and what experienced users report from daily work. Sources per row are in [references/routing.md](references/routing.md). Media rows list only what a CLI makes on your plan; no CLI has a verified headless video or audio route on a plan yet, so they are [left out](references/routing.md#not-in-the-matrix). Model ids, prices, and efforts are in [references/models.md](references/models.md).
 
 > [!NOTE]
 > The matrix never picks `max` or `ultra` effort, Fable, Wonder Full, or Grok 4.7 Fast on its own. Those cost extra credits, need a higher plan, or cost double. Name them when you delegate, or add Fable to `allow` in your config to give it its ranked spots back. The shipped rows stop at `xhigh`, so allowing `max` matters only in a row of your own (`routes`).
@@ -183,11 +183,11 @@ One spawn is rarely the whole job. Delegator is built for sessions that delegate
     └──── round 2: resume the same child ◀────┘   fixes to verify, new findings
 ```
 
-- **Rounds.** A follow-up on the same work resumes the same child, with the same model and effort, and a brief that lists what was fixed and which findings were rejected and why. Review loops run until the verdict is "fully done". From round 3 only findings above the severity floor block, and at round 5 the parent stops and reports the trend.
+- **Rounds.** A follow-up on the same work resumes the same child, with the same model and effort, and a brief that lists what was fixed and which findings were rejected and why. Review loops run until the verdict is "fully done". From round 3 only findings at or above the severity floor block, and at round 5 the parent stops and reports the trend.
 - **Lanes.** Independent tasks run side by side, each on the CLI the matrix picks. Spawns of one CLI share one plan; `DELEGATOR_MAX_AGY=3` caps how many run at once.
 - **Limits.** When a child hits a usage limit with a reset within 24 hours (not a billing block) and has a saved session, the run waits and resumes that session once. The CLI then cools off locally until its reset, so nothing burns quota hitting the same wall, and new work routes to the next pick.
 - **Failure classes.** Every run writes `status.json`: a permission stop, a login problem, a limit, or a timeout is not a weak answer, and the parent fixes the cause instead of raising effort.
-- **Ledger.** One line per run in a local `runs.jsonl`. `scripts/runs.py stats` shows failures, durations and tokens per model; `scripts/runs.py loops` shows rounds per loop; `scripts/runs.py gc` closes runs whose process is gone. Nothing is sent anywhere.
+- **Ledger.** One line per run in a local `runs.jsonl`. `scripts/runs.py stats` shows failures, durations and tokens per model; `scripts/runs.py loops` shows rounds per loop; `scripts/runs.py gc` closes stale runs: the `spawn.sh` process is gone, or this machine cannot check it and the row is past its time budget. Nothing is sent anywhere.
 
 The full protocol the parent follows is [SKILL.md](SKILL.md).
 

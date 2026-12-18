@@ -408,10 +408,23 @@ def git_prefix(project):
 
 
 def git_status(project):
-    result = reg.run_bounded(["git", "-C", str(project), "status", "--porcelain", "-uall"], 60)
+    """`git status` as one "XY path" line per entry, paths as they are (repo-relative). Read NUL-delimited:
+    the line format quotes and escapes a path with non-ASCII or special characters ("caf\\303\\251/"),
+    which then never matches git_prefix or a hand-off name. A rename adds " <- source"."""
+    result = reg.run_bounded(["git", "-C", str(project), "status", "--porcelain=v1", "-z", "-uall"], 60)
     if result["status"] != "ok" or result["code"] != 0:
         return None
-    return result["out"]
+    fields, lines, i = result["out"].split("\0"), [], 0
+    while i < len(fields):
+        entry, i = fields[i], i + 1
+        if len(entry) < 4:
+            continue
+        if "R" in entry[:2] or "C" in entry[:2]:
+            if i < len(fields):
+                entry += " <- " + fields[i]  # -z puts a rename's source in the next field
+            i += 1
+        lines.append(entry.replace("\n", "\\n"))
+    return "".join(line + "\n" for line in lines)
 
 
 def append_warning(last, text):
@@ -537,6 +550,9 @@ def cmd_finish(args):
             args.reason = "slot-timeout"
         status["cooloff"] = True
     capture = read_text(run / "capture-status.txt").strip()
+    # The CLI's final error event (session_capture.py), apart from errors it retried before it.
+    terminal = read_text(run / "terminal-error.log")
+    final = reg.terminal_class(terminal)
     errors = "\n".join(read_text(run / name) for name in ("stderr.log", "provider-errors.log"))
     text = read_text(run / "stdout.md") + "\n" + errors
     if capture == "usage-limit":
@@ -546,23 +562,24 @@ def cmd_finish(args):
     if not cls:
         # The CLI's own error streams first: a report that discusses rate limits is not one. The error
         # that ended the run (terminal-error.log) outranks an earlier one the CLI retried.
-        terminal = read_text(run / "terminal-error.log")
         cls = reg.classify(capture, errors, terminal=terminal)
-        if cls == "no_verdict":
+        if cls == "no_verdict" and final is None:
             cls = reg.classify(capture, text, errors=False)
         policy = dict(reg.FAILURE_PATTERNS)["policy_refusal"]
-        if cls == "none" and args.exit != 0 and (reg.terminal_class(terminal) == "policy_refusal" or policy.search(errors)):
+        if cls == "none" and args.exit != 0 and policy.search(errors):
             cls = "policy_refusal"  # the CLI refused mid-run; a report it left is partial
     ended = time.time()
     reset_at, retryable = status.get("reset_at"), reg.RETRYABLE[cls]
     login_note = ""
     if cls == "usage_limit" and args.reason != "cooloff":
-        seconds = reg.reset_seconds(text, datetime.now().astimezone().replace(tzinfo=None))
-        login = read_text(run / "login-check.txt")
-        if seconds is None and login and dict(reg.FAILURE_PATTERNS)["auth_error"].search(login):
-            # Grok answered a stale login with "402 ... balance exhausted" (2026-12); its login check tells.
+        now = datetime.now().astimezone().replace(tzinfo=None)
+        seconds = reg.reset_seconds(reg.limit_text(text, terminal, now), now)
+        if seconds is None and read_text(run / "login-confirmed.txt").strip():
+            # Grok answered a stale login with "402 ... balance exhausted" (2026-12). spawn.sh writes
+            # login-confirmed.txt only after two completed login checks both said not authenticated.
             cls, retryable, seconds = "auth_error", False, None
-            login_note = login.strip().splitlines()[0][:200]
+            login = read_text(run / "login-check.txt")
+            login_note = (reg.evidence_line("auth_error", login) or "not authenticated")[:200]
         elif seconds is None:
             retryable = False  # Billing block or no stated reset: only the user can unblock it.
         else:
@@ -596,6 +613,12 @@ def cmd_finish(args):
             hint %= ("Resume this session with --resume-id." if resumable(run)
                      else "This run saved no resumable session: spawn fresh.")
         append_warning(last, "failure class %s. %s%s" % (cls, hint, (" Evidence: " + evidence) if evidence else ""))
+    by_reason = args.reason in ("timeout", "slot-timeout", "cancelled", "resume-refused", "slot-error", "cooloff")
+    if final and not by_reason and capture in ("ok", "ok-report"):
+        append_warning(last, "the CLI ended on an error after the report above was written: %s. Treat the report as"
+                       " partial." % reg.terminal_message(terminal))
+    elif final == reg.UNCLASSIFIED and not by_reason:
+        append_warning(last, "the CLI ended on an error: %s. Any report above is partial." % reg.terminal_message(terminal))
     if login_note:
         append_warning(last, "failure class auth_error, not a billing block: the %s login check says \"%s\". Ask the"
                        " user to re-login to %s themselves, then resume this session with --resume-id."
@@ -719,14 +742,23 @@ def pid_alive(row):
     return True
 
 
+def pending_starts(rows):
+    """Start rows with no end, by run dir. An attempt (run, started) with an end row anywhere in the
+    ledger is closed, whatever the clocks did: after a backward clock correction the end sorts
+    before its start, and a later start of the same run dir still replaces an earlier one."""
+    closed = {attempt_key(row) for row in rows if row.get("event") == "end"}
+    pending = {}
+    for row in sorted(rows, key=lambda item: item["_epoch"]):
+        if row.get("event") == "start":
+            pending[row.get("run")] = row
+        elif row.get("event") == "end":
+            pending.pop(row.get("run"), None)
+    return {run: row for run, row in pending.items() if attempt_key(row) not in closed}
+
+
 def open_runs(days):
     """Ledger start rows with no end, oldest first; _stale when the process is gone or far past its budget."""
-    rows = {}
-    for row in sorted(load_ledger(days), key=lambda item: item["_epoch"]):
-        if row.get("event") == "start":
-            rows[row.get("run")] = row
-        elif row.get("event") == "end":
-            rows.pop(row.get("run"), None)
+    rows = pending_starts(load_ledger(days))
     now = time.time()
     for row in rows.values():
         row["_stale"] = is_stale(row, now)
@@ -773,9 +805,11 @@ def cmd_gc(args):
     # ledger as it is now, so a second collector (or a late legacy end) cannot close a run twice.
     with locked(state / "runs.lock"):
         _merge_legacy_locked(state)
+        closed_now = closed_attempts(read_text(state / "runs.jsonl").splitlines())
         for row in open_runs(args.days):
-            if not row["_stale"]:
-                continue
+            if not row["_stale"] or attempt_key(row) in closed_now:
+                continue  # a live run, or an attempt that already has its end
+            closed_now.add(attempt_key(row))
             record = {key: value for key, value in row.items() if not key.startswith("_")}
             record.update(event="end", state="finished", failure_class="cancelled", retryable=False,
                           reason="orphaned", supervise_reason="orphaned", ended=now_iso(), exit=None)

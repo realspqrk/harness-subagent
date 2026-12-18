@@ -142,6 +142,8 @@ def agy_catalog():
     if not binary:
         return None
     code, out, err = reg.run_checked([binary, "models"], T_CATALOG)
+    if code is None:
+        return None  # timed out or did not start: partial output proves nothing
     if code != 0 and LOGGED_OUT.search(out + "\n" + err):
         return "not-logged-in"
     ids = sorted(set(re.findall(r"^\s*([a-z0-9][a-z0-9.-]+)\s", out, re.M)))

@@ -183,26 +183,45 @@ RETRYABLE = {"none": False, "usage_limit": True, "auth_error": False, "permissio
              "policy_refusal": False, "no_verdict": False}
 
 
+UNCLASSIFIED = "unclassified"  # terminal_class: the run ended on an error that no pattern names
+
+
 def terminal_class(terminal):
-    """Class of the CLI's final error (turn.failed, thread.failed, an error result), or None.
-    A CLI retries a 429 and then ends on another failure (codex 2026-12: a retried 429, then a
-    safety refusal): the error that ended the run decides, not an earlier retried one."""
+    """The CLI's final error (turn.failed, thread.failed, an error result; terminal-error.log), three ways:
+    None when the run did not end on an error; a failure class; or UNCLASSIFIED when it ended on an
+    error that no pattern names (codex: "maximum context length exceeded"). A CLI retries a 429 and
+    then ends on another failure: the error that ended the run decides, never an earlier retried one."""
     if not terminal or not terminal.strip():
         return None
     cls = classify("no-verdict", terminal)
-    return None if cls == "no_verdict" else cls
+    return UNCLASSIFIED if cls == "no_verdict" else cls
+
+
+def terminal_message(terminal):
+    """The final error as one line for a warning: its "message" when the CLI logged a JSON object."""
+    line = (terminal or "").strip().splitlines()[-1:] or [""]
+    try:
+        data = json.loads(line[0])
+    except ValueError:
+        return line[0][:300]
+    if isinstance(data, dict) and isinstance(data.get("message"), str):
+        return data["message"][:300]
+    return line[0][:300]
 
 
 def classify(capture_status, text, errors=True, terminal=""):
     """Map a finished run to one failure class. capture-status.txt stays the coarse token.
 
     errors=False: text includes the child's own prose, so a policy refusal is not read from it.
-    terminal: the CLI's final error event; a non-limit class there beats a limit seen earlier."""
+    terminal: the CLI's final error event. It wins over everything else, a VERDICT included (a report
+    written before the run failed is partial); an unclassified one is no_verdict, never a limit."""
+    final = terminal_class(terminal)
+    if final == UNCLASSIFIED:
+        return "no_verdict"
+    if final:
+        return final
     if capture_status in ("ok", "ok-report"):
         return "none"
-    final = terminal_class(terminal)
-    if final and final != "usage_limit":
-        return final
     if capture_status == "usage-limit" or LIMIT.search(text):
         return "usage_limit"
     for name, pattern in FAILURE_PATTERNS:
@@ -286,6 +305,15 @@ def reset_seconds(text, now):
     return min(future) if future else None
 
 
+def limit_text(text, terminal, now):
+    """The text whose reset counts: the final limit error when it states a reset. A CLI retries a 429
+    after a short delay ("try again in 1s") and then fails with the real reset ("try again in 2h"):
+    the earliest reset in the whole history would wait or cool off far too briefly."""
+    if terminal_class(terminal) == "usage_limit" and reset_seconds(terminal, now) is not None:
+        return terminal
+    return text
+
+
 def limit_decision(text, now):
     seconds = reset_seconds(text, now)
     if seconds is None:
@@ -338,10 +366,11 @@ def run_bounded(argv, timeout, cwd=None, env=None):
 
 
 def run_checked(argv, timeout):
-    """(code, stdout, stderr) through run_bounded; code 1 when it did not start or timed out."""
+    """(code, stdout, stderr) through run_bounded. code None when it did not start or timed out: its
+    partial output is incomplete evidence (a hung `agy models` that printed "Not authenticated" first)."""
     result = run_bounded(argv, timeout)
     if result["status"] != "ok":
-        return 1, result["out"], result["err"] or ("timed out after %ss" % timeout)
+        return None, result["out"], result["err"] or ("timed out after %ss" % timeout)
     return result["code"], result["out"], result["err"]
 
 
@@ -349,6 +378,8 @@ def check_login(binary, spec):
     """Return (state, text): text is the login command's output, for plan detection."""
     code, out, err = run_checked([binary, *spec["auth"]], 120)
     text = out + "\n" + err
+    if code is None:
+        return "login-unknown", text  # a timeout never counts as logged out
     expect = (spec.get("auth_expect") or "").casefold()
     if expect:
         low = text.casefold()
@@ -421,6 +452,7 @@ def main():
 
     lim = sub.add_parser("limit")
     lim.add_argument("--now")
+    lim.add_argument("--terminal", help="the CLI's final error: its reset wins over earlier retried ones")
     lim.add_argument("files", nargs="*")
 
     evi = sub.add_parser("limit-evidence")
@@ -463,7 +495,8 @@ def main():
                 chunks.append(path.read_text(encoding="utf-8", errors="replace"))
         if not chunks and not sys.stdin.isatty():
             chunks.append(sys.stdin.read())
-        print(limit_decision("\n".join(chunks), parse_now(args.now)))
+        now = parse_now(args.now)
+        print(limit_decision(limit_text("\n".join(chunks), read_optional(args.terminal), now), now))
         return
     if args.cmd == "limit-evidence":
         # Print each file that holds limit or billing text; spawn.sh quotes them as evidence.

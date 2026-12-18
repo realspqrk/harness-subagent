@@ -233,6 +233,8 @@ while [[ $# -gt 0 ]]; do [[ "$1" == -o ]] && o="$2"; shift; done
 prompt="$(cat)"
 # STUB_FIXTURE replays a recorded run: events on stdout, stderr.log, exit code.
 if [[ -n "${STUB_FIXTURE-}" ]]; then
+  # last.txt: the final message codex writes to -o (a VERDICT before a failed turn).
+  if [[ -f "$STUB_FIXTURE/last.txt" ]]; then cp "$STUB_FIXTURE/last.txt" "$o"; fi
   cat "$STUB_FIXTURE/events.jsonl"; cat "$STUB_FIXTURE/stderr.log" >&2; exit "$(cat "$STUB_FIXTURE/exit")"
 fi
 printf '%s\n' '{"type":"thread.started","thread_id":"0b7e7c6e-1f2a-4c3d-9e8f-123456789abc"}' \
@@ -265,8 +267,12 @@ esac
 [[ -n "${STUB_UNTRUSTED-}" ]] && echo "muse: warning: rules file at AGENTS.md exists, but the workspace is untrusted, so it is skipped for this session; restart with --trust-workspace to load project rules" >&2
 [[ -n "${STUB_READY-}" ]] && : >"$STUB_READY"
 # STUB_SLEEP: keep writing the report after the first line (a cancel must stop this writer first).
-if [[ -n "${STUB_SLEEP-}" ]]; then
-  for ((i = 0; i < STUB_SLEEP * 5; i++)); do sleep 0.2; printf 'still writing\n' >>"$dest"; done
+# STUB_MUSE_CHILD: a launcher that leaves the writing to a child process.
+writer() { for ((i = 0; i < STUB_SLEEP * 5; i++)); do sleep 0.2; printf 'still writing\n' >>"$dest"; done; }
+if [[ -n "${STUB_SLEEP-}" && -n "${STUB_MUSE_CHILD-}" ]]; then
+  writer & wait
+elif [[ -n "${STUB_SLEEP-}" ]]; then
+  writer
 fi
 echo "Done."
 SH
@@ -287,7 +293,8 @@ fi
 if [[ "$1" == models ]]; then
   if [[ -n "${STUB_AUTH_FLAP-}" && ! -e "$STUB_AUTH_FLAP" ]]; then : >"$STUB_AUTH_FLAP"; echo "You are not authenticated."; exit 0; fi
   printf '%s
-' "${STUB_AUTH:-You are logged in with grok.com.}"; exit 0
+' "${STUB_AUTH:-You are logged in with grok.com.}"
+  sleep "${STUB_AUTH_SLEEP:-0}"; exit 0
 fi
 pf=""
 while [[ $# -gt 0 ]]; do [[ "$1" == --prompt-file ]] && pf="$2"; shift; done
@@ -556,6 +563,21 @@ if [[ -e "$flap" && "$(field "$run" failure_class)" == usage_limit && "$(cat "$r
 else
   fail_msg "grok login flap (class=$(field "$run" failure_class) check=$(cat "$run/login-check.txt" 2>/dev/null))"
 fi
+# Review r2 F10: a login answer that also names a limit, or checks that time out after printing
+# "not authenticated", confirm nothing: only two completed auth_error answers make it auth_error.
+new_run
+run_cmd env PATH="$STUBS:$PATH" STUB_TRUSTED=true STUB_FIXTURE="$FIX/grok-402-login" STUB_AUTH=$'You are not authenticated.\nHTTP 429 Too Many Requests' \
+  "$BASH_BIN" "$SPAWN" --model "Grok 4.7" --project "$proj" --run "$run"
+mixed_class="$(field "$run" failure_class)"; mixed_confirmed="$( [[ -e "$run/login-confirmed.txt" ]] && echo yes || echo no )"
+new_run
+run_cmd env PATH="$STUBS:$PATH" STUB_TRUSTED=true STUB_FIXTURE="$FIX/grok-402-login" STUB_AUTH='You are not authenticated.' STUB_AUTH_SLEEP=20 \
+  DELEGATOR_PROBE_TIMEOUT=1 "$BASH_BIN" "$SPAWN" --model "Grok 4.7" --project "$proj" --run "$run"
+if [[ "$mixed_class" == usage_limit && "$mixed_confirmed" == no && "$(field "$run" failure_class)" == usage_limit \
+   && ! -e "$run/login-confirmed.txt" && "$(cat "$run/last.md")" != *"not a billing block"* ]]; then
+  ok "grok 402: a mixed or timed-out login answer does not confirm auth_error"
+else
+  fail_msg "grok ambiguous login (mixed=$mixed_class/$mixed_confirmed timed-out=$(field "$run" failure_class))"
+fi
 
 # grok inspect has a hard wall clock (a hung or TERM-ignoring inspect cannot stall the run) ...
 new_run
@@ -651,6 +673,45 @@ print(reg.classify("no-verdict", errs, terminal="This request was flagged for po
 PY
 )"
 if [[ "$terminal" == "policy_refusal usage_limit usage_limit" ]]; then ok "classify: a terminal refusal outranks an earlier 429"; else fail_msg "terminal class ($terminal)"; fi
+
+# Review r2 F1: a retried 429, then a final error that no pattern names: not a limit, no wait.
+new_run
+run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/codex-429-then-context" DELEGATOR_WAIT_BUFFER=0 "$BASH_BIN" "$SPAWN" --model Astra --project "$ROOT" --run "$run"
+if [[ "$ec" -ne 0 && "$(field "$run" failure_class)" == no_verdict && "$(cat "$run/capture-status.txt")" != usage-limit \
+   && "$err" != *"waiting"* && ! -e "$run/wait-run.txt" && "$(cat "$run/last.md")" == *"ended on an error: Invalid request: maximum context length"* \
+   && -z "$(ls "$DELEGATOR_STATE/cooloff" 2>/dev/null | grep '^codex--.*\.json$' || true)" ]]; then
+  ok "codex: a retried 429, then an unclassified final error: no_verdict, no wait, no cool-off"
+else
+  fail_msg "429 then context error (exit=$ec class=$(field "$run" failure_class) status=$(cat "$run/capture-status.txt" 2>/dev/null) err=$err)"
+fi
+
+# Review r2 F2: the final 429's reset (2 h) counts, not the retried one's (1 s): cool-off and wait.
+new_run
+run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/codex-429-then-final-429" DELEGATOR_WAIT_BUFFER=0 "$BASH_BIN" "$SPAWN" --model Astra --project "$ROOT" --run "$run" --no-limit-wait
+reset_in="$("$PYTHON" - "$run/status.json" <<'PY'
+import json, sys
+from datetime import datetime
+at = json.load(open(sys.argv[1], encoding="utf-8")).get("reset_at")
+print(int(datetime.fromisoformat(at).timestamp() - datetime.now().timestamp()) if at else -1)
+PY
+)"
+decision="$(DELEGATOR_WAIT_BUFFER=0 "$PYTHON" "$ROOT/scripts/registry.py" limit --terminal "$run/terminal-error.log" "$run/last.md" "$run/provider-errors.log")"
+if [[ "$(field "$run" failure_class)" == usage_limit && "$reset_in" -ge 7000 && "$decision" == "wait 72"* ]]; then
+  ok "codex: a retried 429 (1s), then a final 429 (2h): cool-off and wait use the final reset"
+else
+  fail_msg "final 429 reset (class=$(field "$run" failure_class) reset_in=$reset_in decision=$decision)"
+fi
+rm -f "$DELEGATOR_STATE"/cooloff/codex--*
+
+# Review r2 F8: a VERDICT, then the turn fails with a 503 and exit 0: provider_error, not none.
+new_run
+run_cmd env PATH="$STUBS:$PATH" STUB_FIXTURE="$FIX/codex-verdict-then-503" "$BASH_BIN" "$SPAWN" --model Astra --project "$ROOT" --run "$run"
+if [[ "$(field "$run" failure_class)" == provider_error && "$(head -n 1 "$run/last.md")" == "VERDICT — CODEX_OK" \
+   && "$(cat "$run/last.md")" == *"ended on an error after the report above was written: unexpected status 503"* ]]; then
+  ok "codex: a VERDICT never masks the final error (503 after the report: provider_error, report partial)"
+else
+  fail_msg "verdict then 503 (exit=$ec class=$(field "$run" failure_class) last=$(cat "$run/last.md" 2>/dev/null))"
+fi
 
 # --help names every persistent trust change and how to cancel a background spawn.
 run_cmd "$BASH_BIN" "$SPAWN" --help
@@ -892,6 +953,29 @@ PY
 )"
 if [[ "$gc_ends" == 1 ]]; then ok "runs.py gc: concurrent collectors write one end"; else fail_msg "concurrent gc ends=$gc_ends"; fi
 
+# Review r2 F4: a clock set back a minute between start and end sorts the end first; the attempt is
+# still closed, so gc (twice) adds nothing.
+gc4="$(mktemp -d "${TMPDIR:-/tmp}/hs-gc4.XXXXXX")"; WORK+=("$gc4")
+DELEGATOR_STATE="$gc4" "$PYTHON" - "$ROOT/scripts" <<'PY'
+import socket, subprocess, sys, time
+sys.path.insert(0, sys.argv[1])
+import runs
+gone = subprocess.Popen([sys.executable, "-c", "pass"])
+gone.wait()
+start = {"event": "start", "state": "running", "backend": "claude", "model": "m", "host": socket.gethostname(),
+         "os": runs.os_name(), "run": "/r/rollback", "pid": gone.pid, "winpid": gone.pid, "started": runs.now_iso(time.time() - 30)}
+runs.append_ledger(start)
+runs.append_ledger(dict(start, event="end", state="finished", failure_class="none", ended=runs.now_iso(time.time() - 90)))
+PY
+DELEGATOR_STATE="$gc4" "$PYTHON" "$ROOT/scripts/runs.py" gc >/dev/null
+run_cmd env DELEGATOR_STATE="$gc4" "$PYTHON" "$ROOT/scripts/runs.py" gc
+rollback_ends="$(grep -c '"event": "end"' "$gc4/runs.jsonl")"
+if [[ "$rollback_ends" == 1 && "$out" == *"0 stale run(s) closed"* ]]; then
+  ok "runs.py gc: an end that sorts before its start (clock set back) still closes the attempt"
+else
+  fail_msg "gc after a clock rollback (ends=$rollback_ends gc=$out)"
+fi
+
 # Lines an old harness-subagent install wrote after the move are merged on every start, once.
 legacy_home="$(mktemp -d "${TMPDIR:-/tmp}/hs-legacy.XXXXXX")"; WORK+=("$legacy_home")
 mkdir -p "$legacy_home/delegator" "$legacy_home/harness-subagent"
@@ -1022,16 +1106,18 @@ else
   fail_msg "SIGHUP (started=$started exit=$int_ec ends=$(ends_for "$run") json=$(cat "$run/status.json" 2>/dev/null))"
 fi
 # A cancelled Muse run stops the writer, then collects its in-project report: nothing stays in the project.
+# Muse always runs supervised (review r2 F3): a launcher that hands the writing to a child cannot
+# recreate the file after the collection, even with DELEGATOR_SUPERVISE=0.
 for sup in 1 0; do
   mproj="$(mktemp -d "${TMPDIR:-/tmp}/hs-mproj.XXXXXX")"; WORK+=("$mproj")
   new_run
-  env PATH="$STUBS:$PATH" DELEGATOR_SUPERVISE="$sup" STUB_MUSE_REPORT='VERDICT — MUSE_PARTIAL' STUB_SLEEP=20 STUB_READY="$run/ready" \
+  env PATH="$STUBS:$PATH" DELEGATOR_SUPERVISE="$sup" STUB_MUSE_CHILD="$([[ "$sup" == 0 ]] && echo 1)" STUB_MUSE_REPORT='VERDICT — MUSE_PARTIAL' STUB_SLEEP=20 STUB_READY="$run/ready" \
     "$BASH_BIN" "$SPAWN" --model Wonder --project "$mproj" --run "$run" >/dev/null 2>&1 & spawn_pid=$!
   started=0; wait_for "$run/ready" && started=1
   sleep 0.5
   kill -TERM "$spawn_pid" 2>/dev/null || true
   wait "$spawn_pid" && muse_cancel_ec=0 || muse_cancel_ec=$?
-  sleep 1.5  # a writer still running would recreate the hand-off file
+  sleep 2.5  # a writer still running would recreate the hand-off file
   left="$(ls -A "$mproj" | tr '\n' ' ')"
   if [[ "$started" -eq 1 && "$muse_cancel_ec" -eq 143 && -z "$left" && "$(head -n 1 "$run/last.md")" == "VERDICT — MUSE_PARTIAL" \
      && "$(cat "$run/last.md")" == *"cancelled by SIGTERM"* && "$(field "$run" failure_class)" == cancelled \
@@ -1322,6 +1408,30 @@ elif [[ "$cites" == "['./missing.py:2 (no such file)', 'lib/foo.py:7 (no such fi
   ok "citations: ./path keeps its meaning; a file deleted from the tree is missing"
 else
   fail_msg "explicit citations ($cites)"
+fi
+
+# Review r2 F11: a project folder git would quote (non-ASCII) still matches its hand-off files.
+quoted="$("$PYTHON" - "$ROOT/scripts" <<'PY'
+import subprocess, sys, tempfile
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import runs
+d = Path(tempfile.mkdtemp())
+subprocess.run(["git", "init", "-q", str(d)], check=True)
+proj = d / "caf\u00e9"
+proj.mkdir()
+(proj / ".delegate-brief-0b7e7c6e-1f2a-4c3d-9e8f-123456789abc.md").write_text("x", encoding="utf-8")
+(proj / "real change.txt").write_text("x", encoding="utf-8")
+status, prefix = runs.git_status(proj), runs.git_prefix(proj)
+print(sorted(runs.handoff_line(line, prefix) for line in status.splitlines()))
+PY
+)"
+if ! has_bin git; then
+  skip "git not on PATH (quoted paths)"
+elif [[ "$quoted" == "[False, True]" ]]; then
+  ok "--read-only: a hand-off in a non-ASCII project folder is still spawn.sh's own"
+else
+  fail_msg "quoted git paths ($quoted)"
 fi
 
 # The CLI's stderr outranks the report's prose: a denial is not a rate limit.
