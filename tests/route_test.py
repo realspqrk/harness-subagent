@@ -239,7 +239,8 @@ class ShippedMatrix(unittest.TestCase):
         at = datetime.fromtimestamp(epoch + 3600, timezone.utc)
         for stamp in (at.strftime("%Y-%m-%dT%H:%M:%SZ"),
                       at.astimezone(timezone(timedelta(hours=2))).strftime("%Y-%m-%dT%H:%M:%S+02:00"),
-                      at.astimezone(timezone(timedelta(hours=-5, minutes=-30))).strftime("%Y-%m-%d %H:%M:%S-0530")):
+                      at.astimezone(timezone(timedelta(hours=-5, minutes=-30))).strftime("%Y-%m-%d %H:%M:%S-0530"),
+                      at.strftime("%Y-%m-%dT%H:%M:%S.000Z")):
             self.assertAlmostEqual(route.reg.reset_seconds("rate limited, resets at %s" % stamp, now), 3600, delta=1, msg=stamp)
         # Without a zone the stamp is local wall time.
         local = datetime.fromtimestamp(epoch + 1800).strftime("%Y-%m-%d %H:%M:%S")

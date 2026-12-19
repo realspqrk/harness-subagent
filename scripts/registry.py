@@ -109,7 +109,7 @@ def parse_stamp(text):
             raw = raw[:m.start()]
             sign = 1 if m.group(1) == "+" else -1
             zone = timezone(sign * timedelta(hours=int(m.group(2)), minutes=int(m.group(3))))
-    raw = raw.replace("T", " ")
+    raw = re.sub(r"\.\d+$", "", raw).replace("T", " ")
     for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
         try:
             stamp = datetime.strptime(raw, fmt)
@@ -339,7 +339,7 @@ def reset_seconds(text, now):
     for match in re.finditer(r"Retry-After:\s*(\d+)", text, re.I):
         deltas.append(float(match.group(1)))
     for match in re.finditer(
-        r"(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)",
+        r"(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)",
         text,
     ):
         stamp = parse_stamp(match.group(1))
