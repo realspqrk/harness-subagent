@@ -6,7 +6,7 @@
 
 ### Send each task to the coding agent that is best at it. Judge what comes back.
 
-An [Agent Skill][agentskills] for [Claude Code][claude] · [Codex][codex] · [Grok Build][grok] · [Antigravity][agy] · [Cursor CLI][cursor] · [Muse Code][muse]
+An [Agent Skill][agentskills] for [Claude Code][claude] · [Codex][codex] · [Grok Build][grok] · [Antigravity][agy] · [Muse Code][muse]
 
 [![License: MIT][mit-badge]][mit]
 [![Release][release-badge]][release]
@@ -44,6 +44,7 @@ You stay in your agent. It becomes the parent. For each task it picks a CLI, wri
   - The read-only warning ignores the skill's own hand-off files, and the citation warning ignores paths inside links to other repos.
 - **Loop discipline.** Fan-outs run in waves with a quota check between them. Review loops get a severity floor and stop at round 5 with the trend. Numbered "Done when" checks are answered one by one.
 - **Matrix refresh.** Five research lanes: benchmarks, vendor docs, users on X, architecture trends, and popular repos. Astra now leads design. Grok leaves long features: headless Grok stops at the first command that needs approval, so it cannot run the tests that prove a feature. Evidence is in [references/routing.md](references/routing.md).
+- **Cursor removed.** Cursor is now Grok Build, which the `grok` backend already runs. `--backend cursor` now says so instead of launching `cursor-agent`.
 - **Context sharing between agents.** The brief is the portable unit: the task, the files, `AGENTS.md` and skills, never another agent's transcript. The [Interoperable Context](https://interoperable-context.org/letter) letter (7 Dec 2026, no spec yet) also leaves chat history and memories out of what it calls portable.
 
 ## How a task gets routed
@@ -143,7 +144,6 @@ claude  ok    logged-in      subscription:max_20x
 codex   ok    logged-in      subscription
 grok    ok    logged-in      account
 agy     ok    login-unknown  -  catalog: 14 ids
-cursor  ok    logged-in      -
 muse    ok    login-unknown  -
 config: ~/.config/delegator/config.json (none; route.py init writes one)
 
@@ -221,18 +221,18 @@ The skill's name is `delegate`, so hosts that turn skills into slash commands, s
 
 **Requirements**
 
-- At least one of `claude`, `codex`, `grok`, `agy`, `cursor-agent`, or `muse` on `PATH` and logged in. The more you have, the better the matrix can route.
+- At least one of `claude`, `codex`, `grok`, `agy`, or `muse` on `PATH` and logged in. The more you have, the better the matrix can route.
 - Python 3.
 - Windows: Git Bash. The parent runs `scripts/spawn.sh` through it; [SKILL.md](SKILL.md) has the invocation.
 
-`scripts/health.sh` prints one row per CLI (name, version, login, update), and `scripts/health.sh --update` runs each CLI's own updater (Muse's launcher updates itself). `scripts/health.sh --project <repo>` checks whether each CLI can take delegated work in that repo right now: login (a timeout counts as unknown, not logged out), billing, quota and cool-offs, trust for that exact folder (Grok through `grok inspect`, Muse through `--live`; Codex trust stays unknown), which rule files each CLI should read, leftover hand-off files, and the pick the route would make. It exits 1 when a CLI the route would pick is blocked, a task has no pick, or a review has no pick from another vendor, and 3 when that evidence is inconclusive. Add `--live` for one short read-only canary per usable CLI (Cursor only with `use: true` in the config and `--trust-project`, because Cursor always trusts the folder). CI runs the tests on Linux, macOS, and Windows with stub CLIs; no vendor login is used.
+`scripts/health.sh` prints one row per CLI (name, version, login, update), and `scripts/health.sh --update` runs each CLI's own updater (Muse's launcher updates itself). `scripts/health.sh --project <repo>` checks whether each CLI can take delegated work in that repo right now: login (a timeout counts as unknown, not logged out), billing, quota and cool-offs, trust for that exact folder (Grok through `grok inspect`, Muse through `--live`; Codex trust stays unknown), which rule files each CLI should read, leftover hand-off files, and the pick the route would make. It exits 1 when a CLI the route would pick is blocked, a task has no pick, or a review has no pick from another vendor, and 3 when that evidence is inconclusive. Add `--live` for one short read-only canary per usable CLI. CI runs the tests on Linux, macOS, and Windows with stub CLIs; no vendor login is used.
 
 > [!TIP]
 > GitHub Copilot CLI has its own built-in `/delegate`, which sends work to a cloud agent. In Copilot, say "use Delegator" instead.
 
 ## Ground rules
 
-Delegator runs each stock CLI under your own login, through its documented headless mode, one bounded task per spawn. It never reads credentials, never automates a login, never drives another agent turn by turn, and never retries a limited CLI or rotates accounts. [references/terms.md](references/terms.md) quotes each vendor's terms. Cursor's acceptable use policy bans automated access in plain words, so the matrix never picks Cursor; it runs only when you name it.
+Delegator runs each stock CLI under your own login, through its documented headless mode, one bounded task per spawn. It never reads credentials, never automates a login, never drives another agent turn by turn, and never retries a limited CLI or rotates accounts. [references/terms.md](references/terms.md) quotes each vendor's terms.
 
 > [!WARNING]
 > ⚠️ **Read the terms yourself.** Each vendor decides what counts as acceptable automated use of its plan, and terms change without notice. Check the terms of every CLI you let Delegator run, before you run it unattended. Delegator is provided as is, without warranty or liability ([MIT](LICENSE)); how you use your accounts is your responsibility.
@@ -258,5 +258,4 @@ Delegator was called harness-subagent until v0.9.0. GitHub redirects the old rep
 [codex]: https://github.com/openai/codex
 [grok]: https://docs.x.ai
 [agy]: https://antigravity.google/docs/cli
-[cursor]: https://cursor.com/docs/cli/overview
 [muse]: https://dev.meta.ai/docs/muse-code

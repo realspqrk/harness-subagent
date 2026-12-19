@@ -157,9 +157,10 @@ class Route(unittest.TestCase):
         self.assertIsNone(route.near_limit("agy", "gemini-4-neon", {}, lambda cli: past))
 
     def test_effort_without_an_ordered_list_and_empty_routes(self):
-        self.assertEqual(route.choose_effort("cursor", "x", "medium", "high", "hard", set()), "high")
-        self.assertEqual(route.choose_effort("cursor", "x", "medium", "high", "normal", set()), "medium")
-        self.assertIs(route.choose_effort("cursor", "x", "max", "max", "hard", set()), False)
+        with unittest.mock.patch.object(route.reg, "allowed_efforts", return_value=None):
+            self.assertEqual(route.choose_effort("agy", "x", "medium", "high", "hard", set()), "high")
+            self.assertEqual(route.choose_effort("agy", "x", "medium", "high", "normal", set()), "medium")
+            self.assertIs(route.choose_effort("agy", "x", "max", "max", "hard", set()), False)
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             self.run_pick(config={"routes": {"debug": []}})
 
@@ -189,7 +190,7 @@ class Route(unittest.TestCase):
         result = self.run_pick(scan=only_low, config={"routes": {"debug": ["agy hydrogen[medium-high]", "claude sonnet[high]"]}})
         self.assertEqual(result["pick"]["model"], "claude-sonnet-5-5")
         self.assertIn("no allowed effort", result["skipped"][0]["reason"])
-        capped = self.run_pick(config={"routes": {"debug": ["cursor claude-opus-5-5[max]", "claude sonnet[high]"]}})
+        capped = self.run_pick(config={"routes": {"debug": ["claude opus[max]", "claude sonnet[high]"]}})
         self.assertEqual(capped["pick"]["model"], "claude-sonnet-5-5")
 
     def test_named_model_details(self):
@@ -236,6 +237,14 @@ class ShippedMatrix(unittest.TestCase):
                              capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("review", out.stdout)
+        # cursor was removed in 0.10: say so, not "unknown CLI".
+        out = subprocess.run([sys.executable, str(ROOT / "scripts" / "route.py"), "pick", "debug", "--cli", "cursor"],
+                             capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("use --backend grok", out.stderr)
+        with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+            route.parse_pick("cursor composer-2")
+        self.assertIn("Grok Build", err.getvalue())
 
 
 if __name__ == "__main__":

@@ -127,11 +127,11 @@ else
 fi
 
 new_run
-run_cmd "$BASH_BIN" "$SPAWN" --backend cursor --model composer-2 --effort high --project "$ROOT" --run "$run" --dry-run
-if [[ "$ec" -eq 0 && "$out" == *"cursor-agent"* && "$out" == *"effort=high"* ]]; then
-  ok "cursor: effort is written into the model id"
+run_cmd "$BASH_BIN" "$SPAWN" --backend cursor --model composer-2 --project "$ROOT" --run "$run" --dry-run
+if [[ "$ec" -ne 0 && "$err" == *"Cursor is now Grok Build, use --backend grok"* ]]; then
+  ok "cursor: removed, points to grok"
 else
-  fail_msg "cursor dry-run (exit=$ec out=$out err=$err)"
+  fail_msg "cursor not refused with the removal message (exit=$ec out=$out err=$err)"
 fi
 
 new_run

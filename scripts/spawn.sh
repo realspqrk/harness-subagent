@@ -5,7 +5,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: spawn.sh [--backend claude|codex|grok|agy|cursor|muse] --model NAME \
+Usage: spawn.sh [--backend claude|codex|grok|agy|muse] --model NAME \
                 --project DIR --run DIR [--effort TOKEN] [--image PATH]...
                 [--resume-id UUID] [--trust-project] [--read-only]
                 [--tag TOKEN] [--loop TOKEN] [--round N] [--timeout SECONDS]
@@ -20,7 +20,7 @@ saved to ~/.grok/trusted_folders.toml. codex: --trust, loads the project's .code
 config and MCP servers (MCP commands run outside the sandbox), and Codex saves it
 for the folder. muse: --trust-workspace, this run only (also runs .muse hooks).
 grok and codex trust persists for later runs, including runs without this flag.
-No effect on claude, agy, cursor.
+No effect on claude, agy.
 --read-only warns in last.md when the run changed the project's git status.
 --no-limit-wait never waits for a usage-limit reset and never resumes: the first
 limit is the result (health canaries use it).
@@ -206,7 +206,7 @@ if [[ -n "$EFFORT" ]]; then
   fi
 fi
 case "$BACKEND" in
-  claude|codex|grok|agy|cursor|muse) ;;
+  claude|codex|grok|agy|muse) ;;
   *) die "unknown backend: $BACKEND" ;;
 esac
 if ((${#IMAGES[@]})) && [[ "$BACKEND" != codex ]]; then
@@ -292,11 +292,6 @@ if [[ "$BACKEND" == grok && "$DRY" -eq 0 ]]; then
   PROMPT_FILE="$GROK_PROMPT_COPY"
 fi
 
-CURSOR_MODEL="$MODEL"
-if [[ "$BACKEND" == cursor && -n "$EFFORT" ]]; then
-  CURSOR_MODEL="${MODEL}[effort=${EFFORT}]"
-fi
-
 case "$BACKEND" in
   claude)
     CMD=(claude -p --permission-mode auto --tools "Bash,Read,Edit,Write,Glob,Grep"
@@ -345,11 +340,6 @@ case "$BACKEND" in
       --dangerously-skip-permissions --model "$MODEL")
     if [[ -n "$EFFORT" ]]; then CMD+=(--effort "$EFFORT"); fi
     if [[ -n "$RESUME_ID" ]]; then CMD+=(--conversation "$RESUME_ID"); fi
-    ;;
-  cursor)
-    CMD=(cursor-agent -p --trust --force --output-format text
-      --workspace "$PROJECT" --add-dir "$RUN" --model "$CURSOR_MODEL")
-    if [[ -n "$RESUME_ID" ]]; then CMD+=(--resume "$RESUME_ID"); fi
     ;;
   muse)
     # Windows ships only muse.cmd, a wrapper around a PowerShell launcher.
@@ -480,7 +470,6 @@ if [[ "$DRY" -eq 1 ]]; then
   printf ' %q' "${CMD[@]}"
   case "$BACKEND" in
     claude) printf ' < %q > %q 2> %q' "$PROMPT_FILE" "$RUN/claude.json" "$ERR" ;;
-    cursor) printf ' < %q > %q 2> %q' "$PROMPT_FILE" "$STDOUT" "$ERR" ;;
     codex) printf ' < %q > %q 2> %q' "$PROMPT_FILE" "$EVENTS" "$ERR" ;;
     grok|muse) printf ' < /dev/null > %q 2> %q' "$STDOUT" "$ERR" ;;
     agy) printf ' -p "$(cat %q)" < /dev/null > %q 2> %q' "$PROMPT_FILE" "$EVENTS" "$ERR" ;;
@@ -660,7 +649,6 @@ rm -f "$CAPTURE_EC_FILE" "$RUN/decision.json"
 step() {  # exit code: the CLI's; codex/agy also write the event capture's to CAPTURE_EC_FILE
   case "$BACKEND" in
     claude) run_cli "$PROMPT_FILE" "$RUN/claude.json" ;;
-    cursor) run_cli "$PROMPT_FILE" "$STDOUT" ;;
     grok|muse) run_cli /dev/null "$STDOUT" ;;
     codex|agy)
       local in=/dev/null ps

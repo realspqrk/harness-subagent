@@ -20,6 +20,9 @@ for _old in [k for k in os.environ if k.startswith("HARNESS_SUBAGENT_")]:
     os.environ.setdefault("DELEGATOR_" + _old[len("HARNESS_SUBAGENT_"):], os.environ[_old])
 REGISTRY = json.loads((ROOT / "registry.json").read_text(encoding="utf-8"))
 HARNESSES = REGISTRY["harnesses"]
+# CLIs that are gone, by every name a user may pass: a clear message beats "unknown backend".
+REMOVED = {name: "cursor was removed in 0.10: Cursor is now Grok Build, use --backend grok"
+           for name in ("cursor", "cursor-agent")}
 WAIT_LIMIT = int(REGISTRY["wait_limit_seconds"])
 WAIT_BUFFER = int(os.environ.get("DELEGATOR_WAIT_BUFFER") or REGISTRY["wait_buffer_seconds"])
 DOW = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
@@ -28,6 +31,10 @@ DOW = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
 def die(msg):
     print(msg, file=sys.stderr)
     raise SystemExit(2)
+
+
+def unknown_backend(name):
+    die(REMOVED.get(name) or "unknown backend %r" % name)
 
 
 def norm(text):
@@ -55,7 +62,7 @@ def resolve(model, backend):
         return hits[0]
     if len(hits) > 1:
         die("model %r matches more than one CLI" % model)
-    # agy and cursor serve plan-dependent catalogs: listed ids get names and
+    # agy serves a plan-dependent catalog: listed ids get names and
     # effort checks, any other id passes through to the CLI.
     if backend and HARNESSES[backend].get("open_ids"):
         if re.fullmatch(r"[A-Za-z0-9._+-]+", model):
@@ -68,8 +75,6 @@ def resolve(model, backend):
 
 def allowed_efforts(backend, model_id):
     spec = HARNESSES[backend]
-    if spec.get("effort_style") == "bracket":
-        return None
     rec = model_record(backend, model_id)
     if rec is not None and "efforts" in rec:
         return rec["efforts"]
@@ -691,14 +696,14 @@ def main():
     args = parser.parse_args()
     if args.cmd == "resolve":
         if args.backend and args.backend not in HARNESSES:
-            die("unknown backend %r" % args.backend)
+            unknown_backend(args.backend)
         backend, model_id = resolve(args.model, args.backend)
         print(backend)
         print(model_id)
         return
     if args.cmd == "check-effort":
         if args.backend not in HARNESSES:
-            die("unknown backend %r" % args.backend)
+            unknown_backend(args.backend)
         check_effort(args.backend, args.model, args.effort)
         return
     if args.cmd == "limit":

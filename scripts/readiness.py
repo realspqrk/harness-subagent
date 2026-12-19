@@ -46,7 +46,6 @@ LOGIN_FIX = {
     "codex": "log in yourself: codex login",
     "grok": "log in yourself: grok login",
     "agy": "start agy once yourself and sign in",
-    "cursor": "log in yourself: cursor-agent login",
     "muse": "start muse once yourself and sign in",
 }
 LOGGED_OUT = re.compile(route.LOGGED_OUT.pattern + r"|logged out|not authenticated|no active session", re.I)
@@ -438,8 +437,6 @@ def probe_cli(cli, spec, project, config, routing):
         add("trust", "ok" if state == "trusted" else "info", why)
     elif cli in ("codex", "muse"):
         row["trust"] = "unknown (static)"
-    elif cli == "cursor":
-        row["trust"] = "always (--trust)"
     elif cli == "claude":
         row["trust"] = "n/a"
     return {"row": row, "findings": found}
@@ -492,7 +489,7 @@ def rules_findings(cli, row, facts):
         if facts["codex_dir"]:
             add("warn", "codex skips the project's .codex/ config and MCP servers until the folder is trusted",
                 "trust: pass --trust-project (saved for codex)")
-    elif cli in ("agy", "cursor"):
+    elif cli == "agy":
         row["rules"] = ", ".join(names) or "-"
     return out
 
@@ -671,18 +668,13 @@ def canary_effort(cli, model, catalog):
     return route.clamp("low", efforts) if efforts else None
 
 
-def canary_plan(cli, item, routing, config, routed=(), usage=None, trust=False):
+def canary_plan(cli, item, routing, config, routed=(), usage=None):
     """(model, effort) for a canary, or (None, why skipped). The CLI's everyday model (routing.json
     cli_defaults) when this plan can run it now; else a model route.py picks for the checked tasks
     (routed: [(model, effort)]), so a routed pick is not passed untested because the everyday model is
     unavailable. A routed pick without an effort (an id that names its effort, or a pass-through id)
     keeps no --effort, so the canary runs the command the pick would."""
     defaults = routing[0].get("cli_defaults_parsed") or {}
-    if cli == "cursor" and (config.get("clis") or {}).get("cursor", {}).get("use") is not True:
-        return None, "cursor runs only with use: true in config.json; set it to test cursor"
-    if cli == "cursor" and not trust:
-        # spawn.sh always passes cursor-agent --trust, so a canary would trust this folder for good.
-        return None, "cursor always trusts the folder; pass --trust-project to test it"
     if item.get("absent") or item.get("off"):
         return None, "not available"
     blockers = [f for f in item["findings"] if f["severity"] == "block"]
@@ -874,7 +866,7 @@ def run_canaries(project, probes, facts, routing, config, trust, launch=None, ro
     results, jobs = {}, {}
     base = Path(tempfile.mkdtemp(prefix="delegator-health-"))
     for cli, item in probes.items():
-        plan, why = canary_plan(cli, item, routing, config, (routed or {}).get(cli, ()), usage, trust)
+        plan, why = canary_plan(cli, item, routing, config, (routed or {}).get(cli, ()), usage)
         if plan is None:
             results[cli] = {"verdict": "skipped", "reason": why, "remedy": ""}
             continue

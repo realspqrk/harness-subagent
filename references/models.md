@@ -6,7 +6,7 @@ Spoken names resolve to these ids. Prices are USD per million tokens, standard r
 
 The score tables are evidence, not a ranking. Rows mix benchmark versions, harnesses, and efforts. Compare two models only on the same benchmark version and harness, and say the effort of each. Never average rows.
 
-Sections: [Claude Code](#claude-code-claude) · [Codex](#codex-codex) · [Grok Build](#grok-build-grok) · [Muse Code](#muse-code-muse) · [Antigravity and Cursor](#antigravity-agy-and-cursor-cli-cursor)
+Sections: [Claude Code](#claude-code-claude) · [Codex](#codex-codex) · [Grok Build](#grok-build-grok) · [Muse Code](#muse-code-muse) · [Antigravity](#antigravity-agy)
 
 ## Claude Code (`claude`)
 
@@ -142,6 +142,8 @@ Sources: https://developers.openai.com/api/docs/pricing, https://developers.open
 
 ## Grok Build (`grok`)
 
+Cursor is now Grok Build: a request for Cursor, cursor-agent or Grok Bot runs here (the `cursor` backend was removed in 0.10).
+
 Prices below are the global endpoint under 200k prompt tokens. At 200k and above, input and output double.
 
 | Say | Id | Input | Output | Efforts |
@@ -227,9 +229,9 @@ The Muse Wonder CursorBench rows come from Cursor's table. The other Wonder and 
 
 Sources: https://dev.meta.ai/docs/models, https://dev.meta.ai/docs/pricing-rate-limits, https://dev.meta.ai/docs/reasoning, https://dev.meta.ai/docs/muse-code/configuration, https://research.meta.ai/blog/muse-wonder, https://research.meta.ai/static/muse-wonder-model-card, https://x.com/AIatMeta/status/2109691150932025836 (scorecard), https://research.meta.ai/static/muse-spark-1-3-multimodal-evaluation-methodology, and https://cursor.com/cursorbench (accessed 2026-10-12; Wonder rows accessed 2026-10-27). Wonder Full id and plans: https://dev.meta.ai/models/muse-wonder (accessed 2026-10-13). Muse Ember: https://dev.meta.ai/docs/muse-ember, https://dev.meta.ai/docs/pricing-rate-limits, https://dev.meta.ai/docs/muse-code/subscriptions, and https://research.meta.ai/blog/muse-ember with its scorecard at https://x.com/AIatMeta/status/2119853595453702580 (accessed 2026-11-11). Muse Ember 1.1: https://research.meta.ai/blog/muse-ember-1-1, https://research.meta.ai/static/muse-ember-1-1-evaluation-methodology ("generated with max reasoning effort"), https://dev.meta.ai/docs/models, https://dev.meta.ai/docs/pricing-rate-limits, https://dev.meta.ai/docs/reasoning, and https://dev.meta.ai/docs/muse-ember (accessed 2026-12-12).
 
-## Antigravity (`agy`) and Cursor CLI (`cursor`)
+## Antigravity (`agy`)
 
-Both CLIs serve a plan-dependent catalog from several vendors. The registry names five agy models. Any other id passes through with `--backend agy` or `--backend cursor`, for example `--backend agy --model gemini-4-neon-xhigh`. Without `--backend`, an unlisted id is refused as unknown. A passed-through id is checked only for safe characters. For agy, `--effort` is checked against agy's CLI-wide list. For Cursor, `--effort` is checked only for safe characters.
+agy serves a plan-dependent catalog from several vendors. The registry names five agy models. Any other id passes through with `--backend agy`, for example `--backend agy --model gemini-4-neon-xhigh`. Without `--backend`, an unlisted id is refused as unknown. A passed-through id is checked only for safe characters. `--effort` is checked against agy's CLI-wide list.
 
 | Say | Id | Efforts | Plan |
 |---|---|---|---|
@@ -249,8 +251,6 @@ agy serves Claude Opus 5.5 and Sonnet 5.5 on paid (non-trial) AI Pro and above. 
 
 On 2026-12-01 (Google AI Pro, agy 1.5.20), six `agy models` calls in a row listed Neon, Carbon, Hydrogen, the three Orchestrators, Claude Opus 5.5, and Sonnet 5.5. Argon, Gemini 3.8 Flash, and GPT-OSS were gone. The models page now lists Argon and Gemini 3.8 Flash for Enterprise only, with no removal date. On 2026-11-23 the same account still listed Argon and 3.8 Flash. On 2026-12-12 (agy 1.5.29) the list was unchanged. On 2026-12-18 (agy 1.6.0) three calls in a row listed Helium, Neon, Carbon, Hydrogen, two Orchestrators (Neon, Carbon), and Claude Opus 5.5 and Sonnet 5.5 at low to high; the Argon Orchestrator was gone. The Gemini API changelog (2026-12-01) says that from 2026-12-15 API calls to `gemini-4-argon` route to `gemini-4-carbon` at Carbon rates. That is the Gemini API, not Antigravity, whose models page still lists Argon for Enterprise; check `agy models` before relying on Argon.
 
-`agy models` lists ids with the effort built in, such as `gemini-4-neon-xhigh` or `gemini-4-carbon-high`. Such an id takes no `--effort`. To choose the effort with `--effort`, pass the base id, such as `gemini-4-neon`. The CLI help lists `low`, `medium`, `high`, `xhigh`, and `max` (agy 1.5.15), but each model takes only some of them, and agy names the allowed set when you pass another one. Cursor has no separate effort flag. When you pass `--effort`, the spawn command writes it into the model id as `[effort=...]`, which `cursor-agent --help` documents.
+`agy models` lists ids with the effort built in, such as `gemini-4-neon-xhigh` or `gemini-4-carbon-high`. Such an id takes no `--effort`. To choose the effort with `--effort`, pass the base id, such as `gemini-4-neon`. The CLI help lists `low`, `medium`, `high`, `xhigh`, and `max` (agy 1.5.15), but each model takes only some of them, and agy names the allowed set when you pass another one.
 
 The catalog lags a plan change. For about 20 minutes after the 2026-11-23 upgrade, roughly one `agy models` call in four still returned the free-tier list. Runs then failed at random with "not recognized as a known model", "--effort is not supported for model", "empty conversation id", or `NOT_FOUND (code 404)`, even after the report was written. A refused Gemini 4 id looks like a typo. The plan or the rollout can cause that. Run `agy models` a few times before you call it a CLI bug or a wrong id. Sources: https://antigravity.google/docs/models/, https://antigravity.google/docs/plans/ (accessed 2026-11-23 and 2026-12-01), https://antigravity.google/docs/cli/commands/effort, https://antigravity.google/blog/gemini-4-carbon-in-google-antigravity, https://antigravity.google/blog/gemini-4-neon-in-google-antigravity, https://antigravity.google/blog/gemini-4-hydrogen-in-google-antigravity, https://aistudio.google.com/docs/thinking, https://antigravity.google/terms (accessed 2026-12-01), https://aistudio.google.com/docs/changelog (accessed 2026-12-12). Helium: https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-helium/, https://antigravity.google/blog/gemini-helium-in-google-antigravity, https://deepmind.google/models/model-cards/gemini-helium/, https://antigravity.google/docs/models (accessed 2026-12-18).
-
-List Cursor models with `cursor-agent --list-models`. The binary is `cursor-agent`. On this platform `agent` is often Grok, not Cursor.

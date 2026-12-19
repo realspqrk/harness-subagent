@@ -10,7 +10,7 @@ What each vendor's own pages say about running its CLI from a script or another 
 - [xAI: Grok Build](#xai-grok-build)
 - [Google: Antigravity](#google-antigravity)
 - [Meta: Muse Code](#meta-muse-code)
-- [Cursor CLI](#cursor-cli)
+- [Cursor](#cursor)
 
 ## What this skill does and does not do
 
@@ -53,7 +53,6 @@ Do not share an account or its credentials: each user needs their own login. Ant
 - [Meta Model API terms](https://dev.meta.ai/legal/terms-of-service), last updated 2026-12-02, §3.2: the subscription credential "may not be used to access the Services outside the coding harness or to circumvent your subscription's usage limits or billing."
 - §10.1 also bans evading rate limits or quotas, and consuming resources "excessive relative to your authorized use". The plan docs say: wait for the allowance to refresh, or upgrade.
 
-## Cursor CLI
+## Cursor
 
-- Cursor's CLI pages now redirect to Grok Build docs, and cursor.com/cli says "Cursor is now Grok Build". The same page says "Use Cursor CLI in scripts and automation workflows."
-- Cursor's [acceptable use policy](https://cursor.com/acceptable-use-policy), last updated 2026-08-11, lists "Accessing the Service through automated or non-human means, whether through a bot, script, or otherwise". Unlike xAI's policy, it has no "unauthorized" qualifier. That conflicts with Cursor's own CLI page. Check your plan's terms before you delegate to `cursor-agent`.
+Cursor is now Grok Build (cursor.com/cli, 2026-12-03); Delegator runs it as `grok` (see [xAI: Grok Build](#xai-grok-build)) and dropped its `cursor-agent` backend in 0.10.

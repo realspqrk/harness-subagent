@@ -46,8 +46,6 @@ if cli == "claude" and args == ["auth", "status"]:
     answer(json.dumps({"loggedIn": True, "authMethod": "claude.ai", "subscriptionType": "max"}), json.dumps({"loggedIn": False}))
 if cli == "codex" and args == ["login", "status"]:
     answer("Logged in using ChatGPT", "Not logged in")
-if cli == "cursor-agent" and args == ["status"]:
-    answer("Logged in as someone", "Not logged in")
 if cli == "grok" and args == ["models"]:
     answer("You are logged in with grok.com.\n  * grok-4.7 (default)", "You are not logged in. Run grok login.", 0)
 if cli == "grok" and args == ["inspect", "--json"]:
@@ -65,7 +63,7 @@ if cli == "muse" and args == ["usage", "--json"]:
     sys.exit(0)
 sys.exit(0)
 '''
-CLIS = ("claude", "codex", "grok", "agy", "cursor-agent", "muse")
+CLIS = ("claude", "codex", "grok", "agy", "muse")
 
 
 def make_stubs(names=CLIS, cmd_only=()):
@@ -120,6 +118,12 @@ class Health(unittest.TestCase):
         env = dict(self.env, **kw.pop("env", {}))
         with unittest.mock.patch.dict(os.environ, env):
             return readiness.check(self.project, live=live, **kw)
+
+    def no_canary(self, cli):
+        """--live finds no canary it can run for this CLI (as when its plan lacks every candidate model)."""
+        real = readiness.canary_plan
+        plan = lambda name, *a, **k: (None, "no canary here (test)") if name == cli else real(name, *a, **k)  # noqa: E731
+        return unittest.mock.patch.object(readiness, "canary_plan", plan)
 
     def findings(self, report, cli=None, check=None):
         found = report["clis"][cli]["findings"] if cli else report["repo"] + [f for e in report["routing"] for f in e["findings"]]
@@ -260,7 +264,7 @@ class Health(unittest.TestCase):
         self.assertEqual(code, 0)
 
     def test_review_with_only_one_vendor(self):
-        self.config({"clis": {c: {"use": False} for c in ("claude", "agy", "grok", "muse", "cursor")}})
+        self.config({"clis": {c: {"use": False} for c in ("claude", "agy", "grok", "muse")}})
         report, code = self.check(tasks=["review"])
         review = self.routed(report, "review")
         self.assertEqual(review["vendors"], ["openai"])
@@ -349,16 +353,17 @@ class Health(unittest.TestCase):
             self.assertEqual(code, 1)
 
     def test_live_cache_only_pick_without_a_canary_is_inconclusive(self):
-        # Review r2 F6: the cache marked codex missing, so route.py picks cursor, which --live did not test.
-        self.config({"routes": {"implement": ["codex astra[medium-high]", "cursor composer-2"]}})
+        # Review r2 F6: the cache marked codex missing, so route.py picks grok, which --live did not test.
+        self.config({"routes": {"implement": ["codex astra[medium-high]", "grok grok 4.7[medium]"]}})
         clis = {c: {"state": "ok", "login": "logged-in", "plan": None} for c in route.reg.HARNESSES}
         clis["codex"] = {"state": "missing", "login": "-", "plan": None}
         self.write_cache(clis)
         outcomes = {c: ("none", "VERDICT: OK %s\nRULES: none\n" % c, "") for c in ("claude", "codex", "grok", "agy", "muse")}
         seen = {}
-        report, code = self.check(live=True, tasks=["implement"], launch=self.fake_spawn(outcomes, seen))
+        with self.no_canary("grok"):
+            report, code = self.check(live=True, tasks=["implement"], launch=self.fake_spawn(outcomes, seen))
         self.assertEqual(self.routed(report, "implement")["pick_cli"], "codex")
-        self.assertNotIn("cursor", seen)
+        self.assertNotIn("grok", seen)
         cache = [f for f in report["repo"] if f["check"] == "route-cache"]
         self.assertTrue(cache and cache[0]["severity"] == "inconclusive" and "no live canary" in cache[0]["reason"], cache)
         self.assertEqual(code, 3)
@@ -366,11 +371,11 @@ class Health(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "Windows only: a bare NAME.cmd that Git Bash cannot run")
     def test_cmd_only_binary_is_not_runnable_by_spawn(self):
         shutil.rmtree(self.stubs)
-        self.stubs = make_stubs(cmd_only=("cursor-agent",))
+        self.stubs = make_stubs(cmd_only=("grok",))
         self.env["PATH"] = os.pathsep.join([str(self.stubs), os.path.dirname(shutil.which("git"))])
         report, _ = self.check()
-        self.assertEqual(report["clis"]["cursor"]["status"], "blocked")
-        self.assertIn("Git Bash", self.findings(report, "cursor", "binary")[0]["reason"])
+        self.assertEqual(report["clis"]["grok"]["status"], "blocked")
+        self.assertIn("Git Bash", self.findings(report, "grok", "binary")[0]["reason"])
         self.assertEqual(report["clis"]["codex"]["status"], "ok")
         # Muse ships only muse.cmd on Windows: spawn.sh runs the PowerShell launcher beside it.
         shutil.rmtree(self.stubs)
@@ -384,7 +389,7 @@ class Health(unittest.TestCase):
 
     UUIDS = {"claude": "00000000-0000-4000-8000-00000000000c", "codex": "00000000-0000-4000-8000-00000000000d",
              "grok": "00000000-0000-4000-8000-00000000000e", "agy": "00000000-0000-4000-8000-00000000000a",
-             "muse": "00000000-0000-4000-8000-00000000000f", "cursor": "00000000-0000-4000-8000-00000000000b"}
+             "muse": "00000000-0000-4000-8000-00000000000f"}
 
     def fake_spawn(self, outcomes, seen):
         """A launcher that plays spawn.sh: writes status.json and last.md, leaves a hand-off file it
@@ -419,7 +424,7 @@ class Health(unittest.TestCase):
         seen = {}
         before = sorted(p.name for p in self.project.iterdir())
         report, code = self.check(live=True, launch=self.fake_spawn(outcomes, seen))
-        self.assertEqual(sorted(seen), ["claude", "codex", "grok", "muse"], "agy cools off, cursor is never routed")
+        self.assertEqual(sorted(seen), ["claude", "codex", "grok", "muse"], "agy cools off")
         argv = seen["claude"]
         for flag in ("--read-only", "--tag", "health", "--timeout", "180"):
             self.assertIn(flag, argv)
@@ -433,7 +438,6 @@ class Health(unittest.TestCase):
         self.assertEqual((clis["grok"]["status"], clis["grok"]["trust"]), ("degraded", "untrusted (live)"))
         self.assertIn("example.invalid/billing", readiness.fix_for(clis["muse"]["findings"]))
         self.assertEqual(clis["agy"]["live"], "skipped")
-        self.assertEqual(clis["cursor"]["live"], "skipped")
         self.assertEqual(code, 1, "implement picks codex, which the canary found logged out")
         self.assertEqual(sorted(p.name for p in self.project.iterdir()), before, "canaries must leave no file in the project")
         self.assertIn("--no-limit-wait", seen["claude"], "a canary is one model turn: no limit wait and resume (finding 13)")
@@ -472,7 +476,7 @@ class Health(unittest.TestCase):
     def test_live_canary_probes_the_routed_model(self):
         # Review finding 11: only agy, only Helium in the catalog: the canary runs Helium, not the
         # missing everyday model, and the pick is proven by it.
-        self.config({"clis": {c: {"use": False} for c in ("claude", "codex", "grok", "muse", "cursor")}})
+        self.config({"clis": {c: {"use": False} for c in ("claude", "codex", "grok", "muse")}})
         seen = {}
         outcomes = {"agy": ("none", "VERDICT: OK agy\nRULES: none\n", "")}
         report, code = self.check(live=True, tasks=["lookup"], launch=self.fake_spawn(outcomes, seen),
@@ -482,13 +486,14 @@ class Health(unittest.TestCase):
         self.assertEqual(code, 0, readiness.render(report))
 
     def test_live_pick_without_a_canary_is_inconclusive(self):
-        # A pick no canary can prove (cursor routed by config.json without use: true) is exit 3, not ready.
-        self.config({"routes": {"implement": ["cursor composer-2"]}})
+        # A pick no canary can prove is exit 3, not ready.
+        self.config({"routes": {"implement": ["grok grok 4.7[medium]"]}})
         seen = {}
         outcomes = {c: ("none", "VERDICT: OK %s\nRULES: none\n" % c, "") for c in ("claude", "codex", "grok", "agy", "muse")}
-        report, code = self.check(live=True, tasks=["implement"], launch=self.fake_spawn(outcomes, seen))
-        self.assertEqual(self.routed(report, "implement")["pick_cli"], "cursor")
-        self.assertNotIn("cursor", seen)
+        with self.no_canary("grok"):
+            report, code = self.check(live=True, tasks=["implement"], launch=self.fake_spawn(outcomes, seen))
+        self.assertEqual(self.routed(report, "implement")["pick_cli"], "grok")
+        self.assertNotIn("grok", seen)
         self.assertTrue(any(f["severity"] == "inconclusive" and "no live canary" in f["reason"]
                             for f in self.routed(report, "implement")["findings"]))
         self.assertEqual(code, 3)
@@ -496,7 +501,7 @@ class Health(unittest.TestCase):
     def test_live_fallback_canary_keeps_no_effort(self):
         # Review r2 F7: a routed id that route.py runs without --effort (it names its effort, or passes
         # through) is canaried without --effort too.
-        self.config({"clis": {c: {"use": False} for c in ("claude", "codex", "grok", "muse", "cursor")},
+        self.config({"clis": {c: {"use": False} for c in ("claude", "codex", "grok", "muse")},
                      "routes": {"lookup": ["agy gemini-helium-high"]}})
         seen = {}
         outcomes = {"agy": ("none", "VERDICT: OK agy\nRULES: none\n", "")}
@@ -506,20 +511,6 @@ class Health(unittest.TestCase):
         argv = seen["agy"]
         self.assertEqual(argv[argv.index("--model") + 1], "gemini-helium-high")
         self.assertNotIn("--effort", argv)
-        self.assertEqual(code, 0, readiness.render(report))
-
-    def test_cursor_canary_needs_trust_project(self):
-        # Cursor always runs with --trust: without --trust-project its canary would trust the folder.
-        self.config({"clis": {"cursor": {"use": True}}, "routes": {"implement": ["cursor composer-2"]}})
-        outcomes = {c: ("none", "VERDICT: OK %s\nRULES: none\n" % c, "") for c in ("claude", "codex", "grok", "agy", "muse", "cursor")}
-        seen = {}
-        report, code = self.check(live=True, tasks=["implement"], launch=self.fake_spawn(outcomes, seen))
-        self.assertNotIn("cursor", seen)
-        live = self.findings(report, "cursor", "live")
-        self.assertTrue(live and live[0]["severity"] == "info" and "pass --trust-project" in live[0]["reason"], live)
-        self.assertEqual(code, 3, "the cursor pick is untested")
-        report, code = self.check(live=True, trust=True, tasks=["implement"], launch=self.fake_spawn(outcomes, seen))
-        self.assertIn("--trust-project", seen["cursor"])
         self.assertEqual(code, 0, readiness.render(report))
 
     def test_canary_past_the_deadline_is_inconclusive(self):

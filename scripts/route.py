@@ -47,6 +47,8 @@ def fail(msg):
 def parse_pick(text):
     """`codex sol[high-xhigh]` -> dict(cli, model, lo, hi). Model is resolved against the registry."""
     m = NOTATION.match(text)
+    if m and m.group("cli") in reg.REMOVED:
+        fail("pick %r: %s" % (text, reg.REMOVED[m.group("cli")]))
     if not m or m.group("cli") not in reg.HARNESSES:
         fail("bad pick %r (want: <cli> <model>[<effort>-<effort>])" % text)
     cli = m.group("cli")
@@ -205,7 +207,7 @@ def choose_effort(cli, model, lo, hi, difficulty, allow, available=None):
     usable = lambda e: (e not in CAPPED or e in allow) and (available is None or e in available)  # noqa: E731
     efforts = reg.allowed_efforts(cli, model)
     if not efforts:
-        # No ordered list (cursor puts efforts in the id): use the endpoints.
+        # No ordered list for this model: use the endpoints.
         order = [hi, lo] if difficulty == "hard" else [lo, hi]
         return next((e for e in order if usable(e)), False)
     a, b = sorted((efforts.index(lo), efforts.index(hi)))
@@ -231,7 +233,7 @@ MODEL_VENDORS = (("claude", "anthropic"), ("gpt", "openai"), ("gemini", "google"
 
 
 def vendor_of(cli, model):
-    """The maker of the model. CLIs that serve other vendors' models (agy, cursor) go by the id;
+    """The maker of the model. A CLI that serves other vendors' models (agy) goes by the id;
     an id that names no known maker is None."""
     spec = reg.HARNESSES[cli]
     if spec.get("open_ids") or not spec.get("vendor"):
@@ -381,7 +383,7 @@ def named_pick(rows, name, cli_filter, difficulty, defaults, allow):
     """The user named a model: it wins, unchecked against the scan. The effective row (config.json
     routes, else routing.json) only supplies the effort: that model's range, else the row's range for
     the same CLI, else the CLI's everyday range. An id the registry does not list (agy Orchestrator
-    and effort-suffixed ids, cursor ids) gets no effort flag: its effort is in the id or the CLI's."""
+    and effort-suffixed ids) gets no effort flag: its effort is in the id or the CLI's."""
     try:
         cli, model = reg.resolve(name, cli_filter)
     except SystemExit:
@@ -550,7 +552,7 @@ def main():
 
     if args.cmd == "pick":
         if args.cli and args.cli not in reg.HARNESSES:
-            fail("unknown CLI %r" % args.cli)
+            fail(reg.REMOVED.get(args.cli) or "unknown CLI %r" % args.cli)
         scan = None if args.model else detect(args.refresh)
         result = pick(args.task, args.difficulty, args.self_vendor, args.cli, scan=scan, skip=args.skip, model=args.model)
         if args.json:
