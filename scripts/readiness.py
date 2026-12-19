@@ -75,11 +75,7 @@ def clean(text, limit=120):
     return line if len(line) <= limit else line[:limit - 3] + "..."
 
 
-def same_path(a, b):
-    if not a or not b:
-        return False
-    norm = lambda p: os.path.normcase(os.path.normpath(os.path.abspath(str(p).rstrip("/\\") or "/")))  # noqa: E731
-    return norm(a) == norm(b)
+same_path = runs.same_path
 
 
 def rel(path, base):

@@ -126,6 +126,30 @@ else
   fail_msg "agy Hydrogen dry-run (exit=$ec out=$out err=$err)"
 fi
 
+# Python 3.8+ is required: a too-old first candidate is skipped; when every candidate is too old,
+# spawn.sh stops before launch with a clear reason.
+old_py="$(mktemp -d "${TMPDIR:-/tmp}/hs-oldpy.XXXXXX")"
+WORK+=("$old_py")
+printf '#!/bin/sh\necho "Python 3.7.9"\nexit 1\n' >"$old_py/python"
+chmod +x "$old_py/python"
+real_py="$(command -v "$PYTHON")"
+new_run
+run_cmd env PATH="$old_py:$PATH" "$BASH_BIN" "$SPAWN" --model Sonnet --project "$ROOT" --run "$run" --dry-run
+if [[ "$ec" -eq 0 && "$out" == *"claude -p"* ]]; then
+  ok "python probe: a too-old first candidate is skipped"
+else
+  fail_msg "python probe skip (exit=$ec out=$out err=$err)"
+fi
+cp "$old_py/python" "$old_py/python3"
+cp "$old_py/python" "$old_py/py"
+new_run
+run_cmd env PATH="$old_py:$PATH" "$BASH_BIN" "$SPAWN" --model Sonnet --project "$ROOT" --run "$run" --dry-run
+if [[ "$ec" -eq 2 && "$err" == *"Python 3.8+"* ]]; then
+  ok "python probe: no 3.8+ candidate stops before launch"
+else
+  fail_msg "python probe none (exit=$ec out=$out err=$err real=$real_py)"
+fi
+
 new_run
 run_cmd "$BASH_BIN" "$SPAWN" --backend cursor --model composer-2 --project "$ROOT" --run "$run" --dry-run
 if [[ "$ec" -ne 0 && "$err" == *"Cursor is now Grok Build, use --backend grok"* ]]; then
@@ -140,6 +164,27 @@ if [[ "$ec" -eq 0 && "$out" == *"exec --disable-approval"* && "$out" == *"--mode
   ok "muse: headless exec, sandbox kept, effort, session id"
 else
   fail_msg "muse dry-run (exit=$ec out=$out err=$err)"
+fi
+
+# A PATH with only muse.cmd: Git Bash runs it (no launcher here), POSIX bash never picks a batch file.
+# The PATH keeps python and the base tools only, so a real muse elsewhere does not hide the case.
+cmd_dir="$(mktemp -d "${TMPDIR:-/tmp}/hs-musecmd.XXXXXX")"
+WORK+=("$cmd_dir")
+cmd_path="$cmd_dir:$(dirname "$(command -v "$PYTHON")"):/usr/bin:/bin"
+if PATH="$cmd_path" command -v muse >/dev/null 2>&1; then
+  skip "muse.cmd fallback (a real muse sits next to python or in /usr/bin)"
+else
+  printf '@echo off\r\n' >"$cmd_dir/muse.cmd"
+  chmod +x "$cmd_dir/muse.cmd"
+  new_run
+  run_cmd env PATH="$cmd_path" "$BASH_BIN" "$SPAWN" --model Spark --project "$ROOT" --run "$run" --dry-run
+  if has_bin cygpath; then
+    if [[ "$ec" -eq 0 && "$out" == *"muse.cmd exec"* ]]; then ok "muse.cmd fallback under Git Bash"; else fail_msg "muse.cmd under Git Bash (exit=$ec out=$out err=$err)"; fi
+  elif [[ "$ec" -eq 0 && "$out" == *" muse exec"* && "$out" != *"muse.cmd"* ]]; then
+    ok "muse.cmd is never picked on POSIX"
+  else
+    fail_msg "muse.cmd on POSIX (exit=$ec out=$out err=$err)"
+  fi
 fi
 
 # Trust also runs project hooks, so it is opt-in; grok's --trust persists.
@@ -219,6 +264,7 @@ cat >/dev/null
 if [[ -n "${STUB_MARK-}" ]]; then "$STUB_PYTHON" -c 'import sys, time; time.sleep(3); open(sys.argv[1], "w").close()' "$STUB_MARK" & fi
 [[ -n "${STUB_READY-}" ]] && : >"$STUB_READY"
 sleep "${STUB_SLEEP:-0}"
+[[ -n "${STUB_SIGNAL-}" ]] && kill -s "$STUB_SIGNAL" $$
 printf '%s\n' "$STUB_OUT"
 SH
 # codex stub: emits JSONL with a thread id; writes the answer to the -o file.
@@ -350,6 +396,45 @@ else
   fail_msg "capture stdout (exit=$ec status=$(cat "$run/capture-status.txt" 2>/dev/null) last=$(head -c 200 "$run/last.md" 2>/dev/null) err=$err)"
 fi
 
+# mawk 1.3.4 (Debian 12, Ubuntu 22.04) has no {m,n} intervals: the verdict regex must not need them.
+if command -v mawk >/dev/null 2>&1; then
+  mawk_dir="$(mktemp -d "${TMPDIR:-/tmp}/hs-mawk.XXXXXX")"
+  WORK+=("$mawk_dir")
+  printf '#!/bin/sh\nexec %s "$@"\n' "$(command -v mawk)" >"$mawk_dir/awk"
+  chmod +x "$mawk_dir/awk"
+  mawk_ok=1
+  for body in $'Preamble line\n**VERDICT — STUB_OK**\nbody' $'Preamble line\nVERDICT STUB_OK\nbody'; do
+    PATH="$mawk_dir:$PATH" capture "$body" '' Sonnet
+    if [[ "$(cat "$run/capture-status.txt")" != ok || "$(head -n 1 "$run/last.md")" != "VERDICT"*"STUB_OK" ]]; then
+      mawk_ok=0
+      fail_msg "capture under mawk (status=$(cat "$run/capture-status.txt" 2>/dev/null) last=$(head -c 200 "$run/last.md" 2>/dev/null))"
+    fi
+  done
+  if [[ "$mawk_ok" -eq 1 ]]; then ok "capture: mawk keeps the verdict and drops the preamble"; fi
+else
+  skip "capture under mawk (mawk not installed)"
+fi
+
+# An awk that extracts nothing (disagreeing with grep) must not empty a report that has a verdict.
+null_awk="$(mktemp -d "${TMPDIR:-/tmp}/hs-nullawk.XXXXXX")"
+WORK+=("$null_awk")
+printf '#!/bin/sh\nexit 0\n' >"$null_awk/awk"
+chmod +x "$null_awk/awk"
+PATH="$null_awk:$PATH" capture $'Preamble line\nVERDICT — KEPT\nbody' '' Sonnet
+if [[ "$(cat "$run/capture-status.txt")" == ok ]] && grep -q 'VERDICT — KEPT' "$run/last.md"; then
+  ok "capture: an empty extraction never replaces the report"
+else
+  fail_msg "empty extraction (status=$(cat "$run/capture-status.txt" 2>/dev/null) last=$(head -c 200 "$run/last.md" 2>/dev/null))"
+fi
+
+# A Windows-authored report whose first line is only VERDICT plus CR still wins over the last turn.
+capture 'Cleanup done.' $'VERDICT\r\npass\r\n' Sonnet
+if [[ "$(cat "$run/capture-status.txt")" == ok-report ]]; then
+  ok "capture: a CRLF line that is only VERDICT counts"
+else
+  fail_msg "CRLF VERDICT (status=$(cat "$run/capture-status.txt" 2>/dev/null) last=$(head -c 200 "$run/last.md" 2>/dev/null))"
+fi
+
 capture 'Cleanup done.' $'VERDICT — FROM_REPORT\ndetails' Sonnet
 if [[ "$(cat "$run/capture-status.txt")" == ok-report && "$(head -n 1 "$run/last.md")" == "VERDICT — FROM_REPORT" ]]; then
   ok "capture: report.md beats the last turn"
@@ -432,12 +517,17 @@ fi
 
 # The worker and capture must agree on one run dir. Git Bash shows %TEMP% as
 # /tmp; a native Windows CLI reads /tmp/... in the prompt as <drive>:\tmp\...
+# The run dir has a space: the dry-run line is shell-quoted (%q), prompt.md is not.
 new_run
+mkdir "$run/a b"
+printf 'Task\n' >"$run/a b/brief.md"
+run="$run/a b"
 run_cmd "$BASH_BIN" "$SPAWN" --model Sonnet --project "$ROOT" --run "$run" --dry-run
 named="$(sed -n 's/^Write report\.md to \(.*\)\/report\.md before you exit\..*/\1/p' "$run/prompt.md" | tail -n 1)"
 want="$(cd "$run" && pwd -P)"
 if has_bin cygpath; then want="$(cygpath -m "$want")"; fi
-if [[ "$ec" -eq 0 && -n "$named" && "$named" == "$want" && "$out" == *"--add-dir $named "* && "$out" == *"$named"'\ before'* ]]; then
+quoted="$(printf '%q' "$named")"
+if [[ "$ec" -eq 0 && -n "$named" && "$named" == "$want" && "$out" == *"--add-dir $quoted "* && "$out" == *"$quoted"'\ before'* ]]; then
   ok "prompt, claude hint and --add-dir name one native run dir"
 else
   fail_msg "run dir in prompt (named=$named want=$want out=$out err=$err)"
@@ -467,6 +557,34 @@ print("" if value is None else str(value).lower() if isinstance(value, bool) els
 PY
 }
 cooloff_files() { ls "$DELEGATOR_STATE/cooloff" 2>/dev/null | grep -c '\.json$' || true; }
+
+# Limit evidence names files back to spawn.sh: a run path with a character the legacy pipe encoding
+# cannot hold (東 in cp1252) or holds differently (é) must still finish as usage-limit.
+uni_ok=1
+for name in "café run" "東 run"; do
+  new_run
+  mkdir "$run/$name"
+  printf 'Task\n' >"$run/$name/brief.md"
+  run_cmd env PATH="$STUBS:$PATH" PYTHONIOENCODING=cp1252 STUB_FAIL='API error 402 [request_id=x]: Billing verification failed. (billing_error)' "$BASH_BIN" "$SPAWN" --model Ember --project "$ROOT" --run "$run/$name"
+  if [[ "$(cat "$run/$name/capture-status.txt" 2>/dev/null)" != usage-limit || "$(field "$run/$name" state)" != finished ]]; then
+    uni_ok=0
+    fail_msg "non-ASCII run path '$name' (exit=$ec status=$(cat "$run/$name/capture-status.txt" 2>/dev/null) json=$(cat "$run/$name/status.json" 2>/dev/null) err=$err)"
+  fi
+done
+if [[ "$uni_ok" -eq 1 ]]; then ok "capture: non-ASCII run paths finish as usage-limit under a cp1252 pipe"; fi
+
+
+# agy takes the prompt as one argument: a brief over the OS limit is refused before launch, never cut.
+new_run
+"$PYTHON" -c 'import sys; open(sys.argv[1], "w").write("x" * 140000 + "\n")' "$run/brief.md"
+argv_big="$run/argv-seen"
+run_cmd env PATH="$STUBS:$PATH" STUB_ARGV_OUT="$argv_big" "$BASH_BIN" "$SPAWN" --backend agy --model gemini-4-neon --project "$ROOT" --run "$run"
+if [[ "$ec" -eq 2 && ! -e "$argv_big" && "$(field "$run" failure_class)" == setup_error && "$(field "$run" state)" == finished ]] \
+   && grep -q 'brief too long for agy' "$run/last.md"; then
+  ok "agy: an over-long brief is a setup_error before launch, not a truncated prompt"
+else
+  fail_msg "agy long brief (exit=$ec json=$(cat "$run/status.json" 2>/dev/null) last=$(head -c 300 "$run/last.md" 2>/dev/null) err=$err)"
+fi
 
 # agy plan quota (2026-12-01): 429 on stderr was misread as no-verdict. --limit-retry
 # suppresses the wait here; the wait itself is tested below.
@@ -1373,6 +1491,21 @@ if [[ "$started" -eq 1 && "$int_ec" -eq 129 && "$(field "$run" failure_class)" =
 else
   fail_msg "SIGHUP (started=$started exit=$int_ec ends=$(ends_for "$run") json=$(cat "$run/status.json" 2>/dev/null))"
 fi
+# A CLI killed by a signal reports 128+N, supervised or not (Python's Popen says -N).
+if has_bin cygpath; then
+  skip "signal exit codes (POSIX signals only)"
+else
+  sig_ok=1
+  for sig in TERM:143 KILL:137; do
+    for sup in 0 1; do
+      new_run
+      run_cmd env PATH="$STUBS:$PATH" STUB_OUT='VERDICT — SIG' STUB_SIGNAL="${sig%%:*}" DELEGATOR_SUPERVISE="$sup" \
+        "$BASH_BIN" "$SPAWN" --model Sonnet --project "$ROOT" --run "$run"
+      if [[ "$ec" -ne "${sig##*:}" ]]; then sig_ok=0; fail_msg "SIG${sig%%:*} supervise=$sup: exit $ec, want ${sig##*:} (json=$(cat "$run/status.json" 2>/dev/null))"; fi
+    done
+  done
+  if [[ "$sig_ok" -eq 1 ]]; then ok "a CLI killed by SIGTERM or SIGKILL exits 143 or 137, supervised or not"; fi
+fi
 # A cancelled Muse run stops the writer, then collects its in-project report: nothing stays in the project.
 # Muse always runs supervised (review r2 F3): a launcher that hands the writing to a child cannot
 # recreate the file after the collection, even with DELEGATOR_SUPERVISE=0.
@@ -1672,6 +1805,9 @@ fi
 
 # Another repo's files cited through GitHub links or URLs are not checked (55 false warnings, 2026-12-18);
 # local ones still are, after brackets are stripped and a suffix is matched against git ls-files.
+if ! has_bin git || ! git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; then
+  skip "not a git checkout (suffix-matched citations)"
+else
 cites="$("$PYTHON" - "$ROOT/scripts" "$ROOT" "$FIX/external-citations/report.md" <<'PY'
 import sys
 from pathlib import Path
@@ -1680,15 +1816,17 @@ import runs
 print(runs.bad_citations(Path(sys.argv[3]).read_text(encoding="utf-8"), Path(sys.argv[2])))
 PY
 )"
-if ! git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; then
-  skip "not a git checkout (suffix-matched citations)"
-elif [[ "$cites" == "['nope/missing.py:4 (no such file)']" ]]; then
+if [[ "$cites" == "['nope/missing.py:4 (no such file)']" ]]; then
   ok "citations: URL and link targets skipped, suffix match resolves fixtures/README.md"
 else
   fail_msg "external citations ($cites)"
 fi
+fi
 
 # An explicit ./path is not matched as a bare name anywhere, and an index entry deleted from the tree is missing.
+if ! has_bin git; then
+  skip "git not on PATH (explicit citations)"
+else
 cites="$("$PYTHON" - "$ROOT/scripts" <<'PY'
 import subprocess, sys, tempfile
 from pathlib import Path
@@ -1705,12 +1843,11 @@ subprocess.run(["git", "-C", str(d), "add", "-A"], check=True)
 print(runs.bad_citations("See ./missing.py:2, lib/foo.py:7, ./here.py:2, here.py:2 and ./top.py:2.", d))
 PY
 )"
-if ! has_bin git; then
-  skip "git not on PATH (explicit citations)"
-elif [[ "$cites" == "['./missing.py:2 (no such file)', 'lib/foo.py:7 (no such file)', './here.py:2 (no such file)']" ]]; then
+if [[ "$cites" == "['./missing.py:2 (no such file)', 'lib/foo.py:7 (no such file)', './here.py:2 (no such file)']" ]]; then
   ok "citations: ./path keeps its meaning; a file deleted from the tree is missing"
 else
   fail_msg "explicit citations ($cites)"
+fi
 fi
 
 # Review r2 F11: a project folder git would quote (non-ASCII) still matches its hand-off files.

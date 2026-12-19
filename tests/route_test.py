@@ -232,6 +232,38 @@ class ShippedMatrix(unittest.TestCase):
         readme = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
         self.assertTrue(route.table() in readme, "README matrix is stale: paste the output of scripts/route.py table")
 
+    def test_reset_stamps_with_a_zone_name_one_instant(self):
+        from datetime import datetime, timedelta, timezone
+        epoch = 1790000000
+        now = datetime.fromtimestamp(epoch)  # this host's local wall time, as spawn.sh passes it
+        at = datetime.fromtimestamp(epoch + 3600, timezone.utc)
+        for stamp in (at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                      at.astimezone(timezone(timedelta(hours=2))).strftime("%Y-%m-%dT%H:%M:%S+02:00"),
+                      at.astimezone(timezone(timedelta(hours=-5, minutes=-30))).strftime("%Y-%m-%d %H:%M:%S-0530")):
+            self.assertAlmostEqual(route.reg.reset_seconds("rate limited, resets at %s" % stamp, now), 3600, delta=1, msg=stamp)
+        # Without a zone the stamp is local wall time.
+        local = datetime.fromtimestamp(epoch + 1800).strftime("%Y-%m-%d %H:%M:%S")
+        self.assertAlmostEqual(route.reg.reset_seconds("resets at %s" % local, now), 1800, delta=1)
+
+    def test_same_path_spellings(self):
+        base = Path(tempfile.mkdtemp(prefix="dlg-same-")).resolve()
+        proj = base / "Proj"
+        proj.mkdir()
+        self.assertTrue(runs.same_path(proj, str(proj) + os.sep))
+        self.assertFalse(runs.same_path(proj, base))
+        # A case alias is the same folder only where the volume ignores case (APFS default, WSL /mnt, NTFS).
+        if (base / "proj").exists():
+            self.assertTrue(runs.same_path(base / "proj", proj))
+        try:
+            os.symlink(str(proj), str(base / "link"), target_is_directory=True)
+        except (OSError, NotImplementedError):
+            pass  # no symlink privilege (Windows without developer mode)
+        else:
+            self.assertTrue(runs.same_path(base / "link", proj))
+        # A folder that is gone compares by its resolved text.
+        self.assertTrue(runs.same_path(base / "gone" / "..", base))
+        self.assertFalse(runs.same_path(base / "gone", base / "other"))
+
     def test_cli_smoke(self):
         out = subprocess.run([sys.executable, str(ROOT / "scripts" / "route.py"), "tasks"],
                              capture_output=True, text=True, encoding="utf-8")

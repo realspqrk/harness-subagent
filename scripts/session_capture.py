@@ -1,10 +1,17 @@
 #!/usr/bin/env python3
 """Session identity and JSONL event capture for spawn.sh (resume validation, codex/agy events)."""
-import json, pathlib, re, sys
+import json, os, pathlib, re, sys
 action, run, project, backend, model, effort, sid, skip, resume = sys.argv[1:]
 run = pathlib.Path(run).resolve()
 key = {'claude': 'session_id', 'grok': 'session_id', 'codex': 'thread_id', 'agy': 'conversation_id', 'muse': 'session_id'}[backend]
 uuid = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
+
+def same_dir(a, b):
+    # One folder however it is spelled (case-insensitive APFS or /mnt, symlinks); resolved text if gone.
+    try:
+        return os.path.samefile(a, b)
+    except (OSError, ValueError):
+        return pathlib.Path(a).resolve() == pathlib.Path(b).resolve()
 
 def load_identity():
     return json.loads((run / 'session.json').read_text(encoding='utf-8'))
@@ -27,9 +34,9 @@ def validate_resume():
     for field in ('cwd', 'origin_run', 'attempt_run'):
         if not isinstance(d.get(field), str) or not pathlib.Path(d[field]).is_absolute():
             raise ValueError('identity missing resolved path: ' + field)
-    if pathlib.Path(d['cwd']).resolve() != pathlib.Path(project).resolve():
+    if not same_dir(d['cwd'], project):
         raise ValueError('identity mismatch: resolved cwd')
-    if run in (pathlib.Path(d['attempt_run']).resolve(), pathlib.Path(d['origin_run']).resolve()):
+    if same_dir(run, d['attempt_run']) or same_dir(run, d['origin_run']):
         raise ValueError('resume requires a separate attempt directory; preserve prior artifacts')
     return d
 

@@ -37,7 +37,7 @@ HINTS = {
     "transport_error": "The connection failed. Retry the same spawn; do not change model or effort.",
     "setup_error": "spawn.sh could not start the CLI; last.md and stderr say why (slot files that cannot be"
     " locked: point DELEGATOR_STATE at a local disk or unset the cap; a refused resume checkpoint:"
-    " spawn fresh).",
+    " spawn fresh; an agy brief over the OS argument limit: shorten it or name a file).",
     "timeout": "spawn.sh stopped the CLI's process tree at the --timeout wall clock. Narrow the task or raise"
     " --timeout; a resume continues the same session.",
     "policy_refusal": "The vendor's safety filter refused the task; this is not a quality failure. Read report.md"
@@ -228,6 +228,19 @@ def append_ledger(record):
     state = state_dir()
     with locked(state / "runs.lock"):
         _append_locked(state, record)
+
+
+def same_path(a, b):
+    """One folder, however it is spelled: case on case-insensitive volumes (APFS, WSL /mnt), symlinks
+    (/tmp and /private/tmp), C:/ and C:\\. A folder that no longer exists falls back to the resolved text."""
+    if not a or not b:
+        return False
+    try:
+        return os.path.samefile(str(a), str(b))
+    except (OSError, ValueError):
+        pass
+    norm = lambda p: os.path.normcase(os.path.realpath(str(p).rstrip("/\\") or "/"))  # noqa: E731
+    return norm(a) == norm(b)
 
 
 def read_text(path):
@@ -634,7 +647,7 @@ def cmd_finish(args):
             hint %= ("Resume this session with --resume-id." if resumable(run)
                      else "This run saved no resumable session: spawn fresh.")
         append_warning(last, "failure class %s. %s%s" % (cls, hint, (" Evidence: " + evidence) if evidence else ""))
-    by_reason = args.reason in ("timeout", "slot-timeout", "cancelled", "resume-refused", "slot-error", "cooloff")
+    by_reason = args.reason in ("timeout", "slot-timeout", "cancelled", "resume-refused", "slot-error", "cooloff", "arg-too-long")
     if final and not by_reason and capture in ("ok", "ok-report"):
         append_warning(last, "the CLI ended on an error after the report above was written: %s. Treat the report as"
                        " partial." % reg.terminal_message(terminal))
@@ -662,7 +675,7 @@ def cmd_finish(args):
                          if not handoff_line(line, prefix))
         if after is not None and changed:
             status["project_changed"] = changed
-            others = [row for row in open_runs(0) if row.get("project") == status.get("project")
+            others = [row for row in open_runs(0) if same_path(row.get("project"), status.get("project"))
                       and row.get("run") != str(run) and not row["_stale"]]
             who = ("Other spawns active on this project: %s." % "; ".join(
                 "%s %s %s" % (row.get("backend"), row.get("model"), row.get("run")) for row in others[:5])
@@ -856,6 +869,8 @@ def cmd_gc(args):
 
 
 def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")  # run paths can hold any character; Windows pipes default to cp1252
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="cmd", required=True)
     start = sub.add_parser("start", help="spawn.sh only")

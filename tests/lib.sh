@@ -8,13 +8,13 @@ REG="$ROOT/scripts/registry.py"
 BASH_BIN="${BASH:-$(command -v bash)}"
 
 PYTHON=""
-for candidate in python python3; do
-  if command -v "$candidate" >/dev/null && "$candidate" -c 'import sys; assert sys.version_info.major == 3' 2>/dev/null; then
+for candidate in python python3 py; do
+  if command -v "$candidate" >/dev/null && "$candidate" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)' >/dev/null 2>&1; then
     PYTHON="$candidate"
     break
   fi
 done
-[[ -n "$PYTHON" ]] || { echo "Python 3 required" >&2; exit 2; }
+[[ -n "$PYTHON" ]] || { echo "Python 3.8+ required" >&2; exit 2; }
 
 pass=0
 fail=0

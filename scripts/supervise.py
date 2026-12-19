@@ -368,7 +368,10 @@ def main():
         job.release()
     if slot_fd is not None:
         os.close(slot_fd)  # Released before spawn.sh can sleep for a usage-limit reset.
-    code = {"timeout": TIMEOUT_EXIT, "cancelled": CANCEL_EXIT}.get(result["reason"], proc.returncode)
+    code = proc.returncode
+    if code is not None and code < 0:
+        code = 128 - code  # killed by signal N: the shell's 128+N, as an unsupervised run reports it
+    code = {"timeout": TIMEOUT_EXIT, "cancelled": CANCEL_EXIT}.get(result["reason"], code)
     finish(code)
 
 

@@ -139,7 +139,7 @@ Heavy users describe the same shape: one careful session rarely runs out, while 
 ## It knows what you have
 
 ```console
-$ python scripts/route.py detect
+$ python3 scripts/route.py detect      # python on Windows
 claude  ok    logged-in      subscription:max_20x
 codex   ok    logged-in      subscription
 grok    ok    logged-in      account
@@ -147,7 +147,7 @@ agy     ok    login-unknown  -  catalog: 14 ids
 muse    ok    login-unknown  -
 config: ~/.config/delegator/config.json (none; route.py init writes one)
 
-$ python scripts/route.py pick review --difficulty hard --self anthropic
+$ python3 scripts/route.py pick review --difficulty hard --self anthropic
 PICK  codex gpt-6.3-astra high  [review, hard, rank 2, spawn]
 SAY   Spawning Astra high for <task>.
 ARGS  --backend codex --model gpt-6.3-astra --effort high --tag review
@@ -160,7 +160,7 @@ SKIP  claude claude-fable-5-2: same vendor as you; a review needs another vendor
 The scan reads only what each CLI's own login and model-list commands print, caches it for 24 hours, and never touches credentials. Only agy offers a quota query (`agy usage --json`); the others are skipped after a real limit, until its reset. Subscriptions are the default assumption, so picks that bill credits stay off unless you opt in. To switch a CLI off, opt in, or set your own order, write a config once (`~/.config/delegator/config.json`, `%APPDATA%\delegator\config.json` on Windows):
 
 ```console
-$ python scripts/route.py init        # writes config.json from the scan
+$ python3 scripts/route.py init       # writes config.json from the scan
 ```
 
 ```json
@@ -222,7 +222,7 @@ The skill's name is `delegate`, so hosts that turn skills into slash commands, s
 **Requirements**
 
 - At least one of `claude`, `codex`, `grok`, `agy`, or `muse` on `PATH` and logged in. The more you have, the better the matrix can route.
-- Python 3.
+- Python 3.8+ (`python3`, or `python` / `py -3` on Windows).
 - Windows: Git Bash. The parent runs `scripts/spawn.sh` through it; [SKILL.md](SKILL.md) has the invocation.
 
 `scripts/health.sh` prints one row per CLI (name, version, login, update), and `scripts/health.sh --update` runs each CLI's own updater (Muse's launcher updates itself). `scripts/health.sh --project <repo>` checks whether each CLI can take delegated work in that repo right now: login (a timeout counts as unknown, not logged out), billing, quota and cool-offs, trust for that exact folder (Grok through `grok inspect`, Muse through `--live`; Codex trust stays unknown), which rule files each CLI should read, leftover hand-off files, and the pick the route would make. It exits 1 when a CLI the route would pick is blocked, a task has no pick, or a review has no pick from another vendor, and 3 when that evidence is inconclusive. Add `--live` for one short read-only canary per usable CLI. CI runs the tests on Linux, macOS, and Windows with stub CLIs; no vendor login is used.

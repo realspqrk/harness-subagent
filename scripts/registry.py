@@ -11,7 +11,7 @@ import signal
 import subprocess
 import sys
 import tempfile
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -96,17 +96,26 @@ def check_effort(backend, model_id, effort):
 
 
 def parse_stamp(text):
-    """Naive local datetime from an ISO-like stamp, or None. Offsets are dropped."""
+    """Naive local datetime from an ISO-like stamp, or None. A stamp with Z or an offset names an
+    instant: it is converted to this host's local time, so a UTC container and a local desktop agree.
+    A stamp without a zone is local wall time."""
     raw = text.strip().rstrip(".")
+    zone = None
     if raw.endswith("Z"):
-        raw = raw[:-1]
-    raw = re.sub(r"[+-]\d{2}:?\d{2}$", "", raw)
+        raw, zone = raw[:-1], timezone.utc
+    else:
+        m = re.search(r"([+-])(\d{2}):?(\d{2})$", raw)
+        if m:
+            raw = raw[:m.start()]
+            sign = 1 if m.group(1) == "+" else -1
+            zone = timezone(sign * timedelta(hours=int(m.group(2)), minutes=int(m.group(3))))
     raw = raw.replace("T", " ")
     for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
         try:
-            return datetime.strptime(raw, fmt)
+            stamp = datetime.strptime(raw, fmt)
         except ValueError:
-            pass
+            continue
+        return stamp.replace(tzinfo=zone).astimezone().replace(tzinfo=None) if zone else stamp
     return None
 
 
@@ -369,7 +378,7 @@ def limit_decision(text, now):
 
 
 REASON_CLASS = {"timeout": "timeout", "slot-timeout": "slot_timeout", "cancelled": "cancelled",
-                "resume-refused": "setup_error", "slot-error": "setup_error", "cooloff": "usage_limit"}
+                "resume-refused": "setup_error", "slot-error": "setup_error", "arg-too-long": "setup_error", "cooloff": "usage_limit"}
 # stdout.md of these CLIs is the model's last message (codex -o, agy's response), never a CLI message.
 PROSE_STDOUT = ("codex", "agy")
 # A line in which the CLI says it goes on by itself: the error on it (and before it) was retried.
@@ -657,6 +666,8 @@ def read_optional(name):
 
 
 def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")  # file names go back to spawn.sh, which reads UTF-8
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="cmd", required=True)
 

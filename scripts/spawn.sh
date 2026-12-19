@@ -39,7 +39,7 @@ after a usage limit with a stated reset, or no concurrency slot freed up.
 Exit 143, 130, 129: cancelled by TERM, INT, HUP; status.json says cancelled.
 A spawn.sh started with & from a non-interactive shell ignores INT (bash cannot
 trap a signal ignored on entry): cancel it with TERM or HUP.
-Python 3 is required. Resume uses --resume-id and a new run directory; a run
+Python 3.8+ is required. Resume uses --resume-id and a new run directory; a run
 directory that already holds a finished run is refused (exit 2).
 A usage limit that is not a credit, spend, or billing block and resets within
 24 hours waits once, then resumes that session, if the run saved session-id and
@@ -169,10 +169,11 @@ PROVIDER_ERRORS="$RUN/provider-errors.log"
 DIAG="$RUN/capture-errors.log"
 CMD=()
 
-# Python 3 is the checked JSON consumer (session_capture.py); no jq dependency.
+# Python 3.8+ is the checked JSON consumer (session_capture.py); no jq dependency. The first
+# candidate that is 3.8 or later wins (an older python before a newer python3 is skipped).
 PYTHON=""
-for candidate in python python3; do
-  if command -v "$candidate" >/dev/null && "$candidate" -c 'import sys; assert sys.version_info.major == 3' 2>/dev/null; then
+for candidate in python python3 py; do
+  if command -v "$candidate" >/dev/null && "$candidate" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)' >/dev/null 2>&1; then
     PYTHON="$candidate"; break
   fi
 done
@@ -183,7 +184,7 @@ blocked_capture() {
   printf 'spawn.sh: %s: %s\n' "$1" "$2" >&2
 }
 if [[ -z "$PYTHON" ]]; then
-  blocked_capture 'capture dependency unavailable' 'Python 3 (python or python3) is required for session.json and JSONL decoding; no provider launched.'
+  blocked_capture 'capture dependency unavailable' 'Python 3.8+ (python, python3 or py) is required for session.json and JSONL decoding; no provider launched.'
   exit 2
 fi
 
@@ -345,9 +346,10 @@ case "$BACKEND" in
     # Windows ships only muse.cmd, a wrapper around a PowerShell launcher.
     # cmd.exe splits arguments on & and ^, so call the launcher directly.
     CMD=(muse)
-    if ! command -v muse >/dev/null 2>&1 && command -v muse.cmd >/dev/null 2>&1; then
+    # Only under Git Bash (cygpath): POSIX bash cannot run a batch file, so there muse stays missing.
+    if ! command -v muse >/dev/null 2>&1 && command -v muse.cmd >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
       launcher="$(dirname "$(command -v muse.cmd)")/.muse-launcher.ps1"
-      if [[ -f "$launcher" ]] && command -v cygpath >/dev/null 2>&1; then
+      if [[ -f "$launcher" ]]; then
         CMD=(powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$launcher")")
       else
         CMD=(muse.cmd)
@@ -363,8 +365,9 @@ case "$BACKEND" in
     ;;
 esac
 
-# A VERDICT line: plain, bold, or VERDICT:.
-VERDICT_RE='^\*{0,2}VERDICT([: —–-]|$)'
+# A VERDICT line: plain, bold, or VERDICT:. POSIX ERE without intervals (mawk 1.3.4 has none);
+# the bracket holds a literal CR, so a CRLF line that is only VERDICT still counts.
+VERDICT_RE="^[*]?[*]?VERDICT([: —–"$'\r'"-]|\$)"
 has_verdict() {
   [[ -s "$1" ]] && grep -qE "$VERDICT_RE" "$1"
 }
@@ -384,11 +387,12 @@ normalize_verdict() {
   esac
   has_verdict "$f" || return 0
   tmp="${f}.norm.$$"
-  VERDICT_RE="$VERDICT_RE" awk 'BEGIN{p=0; re=ENVIRON["VERDICT_RE"]} $0 ~ re {p=1} p{print}' "$f" >"$tmp"
+  VERDICT_RE="$VERDICT_RE" awk 'BEGIN{p=0; re=ENVIRON["VERDICT_RE"]} $0 ~ re {p=1} p{print}' "$f" >"$tmp" || :
   # Unwrap bold on the first kept line if still present.
-  sed -E '1s/^\*\*[[:space:]]*(VERDICT)/\1/;1s/(VERDICT[^*:]*)\*\*/\1/' "$tmp" >"${tmp}.2"
-  mv "${tmp}.2" "$f"
-  rm -f "$tmp"
+  sed -E '1s/^\*\*[[:space:]]*(VERDICT)/\1/;1s/(VERDICT[^*:]*)\*\*/\1/' "$tmp" >"${tmp}.2" || :
+  # An awk or sed that disagrees with grep must not turn a report into nothing.
+  if [[ -s "${tmp}.2" ]]; then mv "${tmp}.2" "$f"; fi
+  rm -f "$tmp" "${tmp}.2"
 }
 
 # Usage/rate-limit text is not a report — synthesize a blocked VERDICT.
@@ -402,7 +406,12 @@ detect_usage_limit() {
   done
   ((${#sources[@]})) || return 0
   # One pattern set for spawn.sh and the wait decision: registry.py LIMIT.
-  hits="$("$PYTHON" "$REG" limit-evidence --prose "$STDOUT" --terminal "$RUN/terminal-error.log" "${sources[@]}")" || return
+  hits="$("$PYTHON" "$REG" limit-evidence --prose "$STDOUT" --terminal "$RUN/terminal-error.log" "${sources[@]}")" || {
+    # Never leave the run unfinished over the quote: the decision below still reads the files.
+    printf '\n\nWARNING (spawn.sh): the limit-evidence check failed (exit %s), so no limit evidence is quoted here. Read stderr.log.\n' "$?" >>"$f"
+    echo "spawn.sh: warning: limit-evidence check failed" >&2
+    return 0
+  }
   while IFS= read -r source; do
     source="${source%$'\r'}"
     [[ -n "$source" ]] || continue
@@ -610,7 +619,20 @@ print("" if t is True else "untrusted" if t is False else "unknown")' "$RUN/trus
 fi
 if [[ -n "$SID" ]]; then session_data preassign; fi
 if [[ -n "$RESUME_ID" ]]; then session_data attempt; fi
-if [[ "$BACKEND" == agy ]]; then CMD+=(-p "$(cat "$PROMPT_FILE")"); fi
+if [[ "$BACKEND" == agy ]]; then
+  # agy takes the prompt only as one argument. Linux caps one argument at 128 KiB (execve
+  # MAX_ARG_STRLEN), Windows a whole command line at 32767 characters. Refuse, never truncate.
+  arg_max=131000
+  if command -v cygpath >/dev/null 2>&1; then arg_max=30000; fi
+  prompt_bytes="$(LC_ALL=C wc -c <"$PROMPT_FILE")"
+  prompt_bytes=$((prompt_bytes + 0))
+  if [[ "$prompt_bytes" -gt "$arg_max" ]]; then
+    blocked_capture 'brief too long for agy' "agy takes the prompt as one command-line argument; this one is $prompt_bytes bytes, over the $arg_max this OS allows. Shorten brief.md, or put the long part in a file and name its path in the brief."
+    runs_finish 2 arg-too-long
+    exit 2
+  fi
+  CMD+=(-p "$(cat "$PROMPT_FILE")")
+fi
 # run_cli STDIN STDOUT: STDOUT "-" passes the CLI's stdout to the pipe after it.
 run_cli() {
   local in="$1" out="$2"

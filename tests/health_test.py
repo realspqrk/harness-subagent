@@ -22,6 +22,12 @@ import readiness  # noqa: E402
 import route  # noqa: E402
 import runs  # noqa: E402
 
+if not shutil.which("git"):
+    sys.exit("health_test.py: git must be on PATH (the readiness checks read git status)")
+# The bash that runs spawn.sh for --live, found before the tests narrow PATH to stubs and git
+# (git and bash can live in different directories: /usr/bin and /bin, Homebrew).
+BASH = readiness.bash_path()
+
 STUB = r'''
 import json, os, sys, time
 cli, args = sys.argv[1], sys.argv[2:]
@@ -99,7 +105,7 @@ class Health(unittest.TestCase):
         self.git(self.project, "init", "-q")
         git_dir = os.path.dirname(shutil.which("git"))
         self.env = {"PATH": os.pathsep.join([str(self.stubs), git_dir]), "DELEGATOR_STATE": str(self.state),
-                    "DELEGATOR_CONFIG": str(self.tmp / "config.json")}
+                    "DELEGATOR_CONFIG": str(self.tmp / "config.json"), "DELEGATOR_BASH": BASH or ""}
         for key in [k for k in os.environ if k.startswith("STUB_") or k in ("DELEGATOR_RUN", "HARNESS_SUBAGENT_RUN")]:
             self.env[key] = ""
 
