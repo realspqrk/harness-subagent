@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-14",
+  "updated": "2026-12-18",
   "about": "Default picks per task, best first. Notation: <cli> <model>[<effort for an easy instance>-<effort for a hard one>]. Opt-in models (Fable, Wonder Full, Grok 4.7 Fast) are skipped unless config.json allows them. Evidence per row: references/routing.md.",
   "cli_defaults": {
     "claude": "claude sonnet[medium-high]",
@@ -12,14 +12,20 @@
     {"id": "lookup", "label": "Lookup, extraction, summary", "confidence": "high", "picks": [
       {"pick": "codex luna[low-medium]", "why": "OpenAI: Luna for extraction and triage"},
       {"pick": "claude haiku[low-medium]", "why": "Anthropic: Haiku for extraction; users: the read-only scout"},
-      {"pick": "agy hydrogen[low-medium]", "why": "Google: Hydrogen for high-throughput work"},
+      {"pick": "agy helium[low-medium]", "why": "Google: Helium replaces Hydrogen for high-volume extraction; AA 25-40 at low-medium, above Hydrogen"},
       {"pick": "muse ember[low-medium]", "why": "Meta: Ember for repeated lookups and extraction"}]},
     {"id": "research", "label": "Web research, current facts", "confidence": "medium", "picks": [
       {"pick": "agy neon[high-xhigh]", "why": "LiveBench Research 94.5% at xhigh; users' research model"},
       {"pick": "codex astra[medium-high]", "why": "OpenAI: Astra for research decisions; users"},
       {"pick": "claude fable[high-xhigh]", "why": "LiveBench Research 94.5% at xhigh"},
       {"pick": "claude opus[medium-high]", "why": "Anthropic: source gathering and citation checks"},
-      {"pick": "grok grok 4.7[medium-high]", "why": "native web and X search; users: live social checks"}]},
+      {"pick": "grok grok 4.7[medium-high]", "why": "web search plus the only native X search; for X itself use the social row"}]},
+    {"id": "social", "label": "X pulse: posts, trends, breaking news, sentiment", "confidence": "medium",
+     "note": "Only Grok reads X directly (x_keyword_search, x_semantic_search, x_user_search, x_thread_fetch; live-tested under grok -p 1.0.106 on 2026-12-18). xAI documents X search for its API, not for grok -p, and some accounts report web search only: ask the child to name the tools it called. The fallbacks see X only through web search indexes, without replies or trends.", "picks": [
+      {"pick": "grok grok 4.7[medium-high]", "why": "the only CLI with native X search: posts, threads, accounts, trends; users: other models fail to open X links"},
+      {"pick": "agy neon[medium-high]", "why": "fallback without X access: Google Search coverage of indexed posts; LiveBench Research #1"},
+      {"pick": "codex astra[medium-high]", "why": "fallback without X access: web search only"},
+      {"pick": "claude opus[medium-high]", "why": "fallback without X access: web search only"}]},
     {"id": "implement", "label": "Implementation from a clear brief", "confidence": "medium", "picks": [
       {"pick": "codex astra[medium-high]", "why": "FrontierCode-AA 2.0 44.8% at medium; users: 6.3 medium matches 6.2 Sol high"},
       {"pick": "claude sonnet[medium-high]", "why": "Anthropic: Sonnet for well-scoped coding"},
@@ -29,8 +35,7 @@
       {"pick": "codex astra[high-xhigh]", "why": "CursorBench 4.1 64.4% at xhigh; users"},
       {"pick": "agy neon[high-xhigh]", "why": "CursorBench 4.1 65.4% at xhigh; xhigh drains quota fast"},
       {"pick": "claude opus[high-xhigh]", "why": "users: stays on one project longest"},
-      {"pick": "claude fable[high-xhigh]", "why": "Anthropic: hardest long runs"},
-      {"pick": "grok grok 4.7[high-xhigh]", "why": "xAI: multi-hour agentic work"}]},
+      {"pick": "claude fable[high-xhigh]", "why": "Anthropic: hardest long runs"}]},
     {"id": "debug", "label": "Debugging, root cause", "confidence": "medium", "picks": [
       {"pick": "agy neon[high-xhigh]", "why": "Google: repository-wide debugging; users' diagnosis model"},
       {"pick": "claude opus[high-xhigh]", "why": "SWE-bench Multimodal v2 70.2%, best repair rate"},
@@ -57,7 +62,7 @@
     {"id": "tests", "label": "Writing tests", "confidence": "medium", "picks": [
       {"pick": "claude sonnet[medium-high]", "why": "SWE Atlas test writing; users: prunes low-value tests"},
       {"pick": "codex sol[medium-high]", "why": "OpenAI: write and test code"},
-      {"pick": "agy hydrogen[medium-high]", "why": "Google: Hydrogen iterates on tests"},
+      {"pick": "agy helium[medium-high]", "why": "Google: Helium for unit tests of well-defined functions, Hydrogen's successor"},
       {"pick": "claude opus[medium-high]", "why": "SWE Atlas test writing 77.8 at max; over-writes tests at high"}]},
     {"id": "frontend", "label": "Frontend UI build", "confidence": "medium", "picks": [
       {"pick": "codex astra[medium-xhigh]", "why": "WebDev Arena frontend 1993, #1; OpenAI: web design"},
@@ -65,8 +70,8 @@
       {"pick": "agy neon[medium-high]", "why": "users: polish pass"},
       {"pick": "claude sonnet[medium-high]", "why": "WebDev Arena frontend 1812"}]},
     {"id": "design", "label": "UI/UX design and polish", "confidence": "medium", "picks": [
+      {"pick": "codex astra[medium-xhigh]", "why": "Design Arena Website #1, WebDev reference design #1; OpenAI: flagship for visual design"},
       {"pick": "claude fable[high-xhigh]", "why": "LiveBench Design 85.1% at xhigh; users: taste"},
-      {"pick": "codex astra[medium-xhigh]", "why": "LiveBench Design 84.3%; OpenAI: distinctive visual style"},
       {"pick": "claude opus[high-xhigh]", "why": "LiveBench Design 83.3%; Anthropic: graphics and polish"},
       {"pick": "agy neon[high-xhigh]", "why": "LiveBench Design 81.5% at xhigh"}]},
     {"id": "3d", "label": "3D in code: WebGL, three.js, games", "confidence": "high", "picks": [
@@ -79,11 +84,11 @@
      "note": "Subscription tools only. Grok Build documents /imagine for its TUI, not for grok -p.", "picks": [
       {"pick": "agy neon[low-medium]", "why": "built-in image-generator subagent on Nano Banana 3: transparent PNG, hex colours, fonts; AA text-to-image #5, above GPT Image 2; users ship game art with it"},
       {"pick": "codex terra[low-medium]", "why": "built-in $imagegen skill on gpt-image-2 (AA #7), Plus and up; image turns use limits 3-5x faster"},
-      {"pick": "muse spark[low-medium]", "why": "built-in Muse Image on every Muse Code plan; AA #18"}]},
+      {"pick": "muse spark[low-medium]", "why": "built-in Muse Image 2 (Muse Code 1.5.0) on every Muse Code plan"}]},
     {"id": "image-edit", "label": "Image edits: cutouts, restyles, variants", "confidence": "medium", "picks": [
       {"pick": "agy neon[low-medium]", "why": "Nano Banana 3 edits from a brief, cutouts onto transparent PNG; AA editing #5, Arena #4"},
       {"pick": "codex terra[low-medium]", "why": "$imagegen with the source attached (codex exec -i); gpt-image-2"},
-      {"pick": "muse spark[low-medium]", "why": "Muse Image edits and iterates on an existing file"}]},
+      {"pick": "muse spark[low-medium]", "why": "Muse Image 2 scoped edits that leave the rest intact (Muse Code 1.5.0)"}]},
     {"id": "asset-3d", "label": "3D asset files: GLB meshes, Blender", "confidence": "medium",
      "note": "No benchmark tests whether the file is usable. Scenes in code are the 3d row.", "picks": [
       {"pick": "muse spark[medium-high]", "why": "the only CLI with a built-in 3D asset tool: textured GLB, FBX or USDZ into generated_models/, every Muse Code plan"},
@@ -132,7 +137,7 @@
       {"pick": "grok grok 4.7[medium-high]", "why": "native web and X search"}]},
     {"id": "translate", "label": "Translation, localization", "confidence": "low", "picks": [
       {"pick": "claude opus[medium-high]", "why": "OpenMark Translation 99% at high"},
-      {"pick": "agy neon[medium-high]", "why": "Gemini family leads OpenMark (Argon, Enterprise only)"},
+      {"pick": "agy neon[medium-high]", "why": "Gemini family leads OpenMark (Argon high 100%; Argon now routes to Carbon)"},
       {"pick": "claude sonnet[medium]", "why": "multilingual, cheaper than Opus"},
       {"pick": "codex sol[medium]", "why": "multilingual fallback"}]}
   ]

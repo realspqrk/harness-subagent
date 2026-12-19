@@ -24,9 +24,13 @@ jobs:
       - name: route tests
         shell: bash
         run: python tests/route_test.py
+      - name: health tests (stub CLIs, fake spawn results)
+        shell: bash
+        run: python tests/health_test.py
       - name: spawn tests (bash on PATH; Git Bash on Windows)
         shell: bash
         run: bash tests/spawn_test.sh
       - name: spawn tests (macOS /bin/bash 3.2)
-        if: runner.os == 'macOS'
+        # Runs even when an earlier step failed, so another suite cannot hide the Bash 3.2 result.
+        if: always() && runner.os == 'macOS'
         run: /bin/bash --version | head -n 1 && /bin/bash tests/spawn_test.sh

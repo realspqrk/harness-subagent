@@ -205,6 +205,11 @@
       "open_ids": true,
       "models": [
         {
+          "id": "gemini-helium",
+          "say": ["gemini helium", "helium"],
+          "efforts": ["low", "medium", "high", "xhigh"]
+        },
+        {
           "id": "gemini-4-neon",
           "say": ["gemini 4 neon", "neon"],
           "efforts": ["low", "medium", "high", "xhigh"]
@@ -225,16 +230,6 @@
           "efforts": ["low", "medium", "high"]
         }
       ]
-    },
-    "cursor": {
-      "bin": "cursor-agent",
-      "vendor": null,
-      "version": ["--version"],
-      "auth": ["status"],
-      "update": ["update"],
-      "effort_style": "bracket",
-      "open_ids": true,
-      "models": []
     },
     "muse": {
       "bin": "muse",

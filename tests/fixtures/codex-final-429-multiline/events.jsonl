@@ -1,0 +1,3 @@
+{"type":"thread.started","thread_id":"0b7e7c6e-1f2a-4c3d-9e8f-123456789abc"}
+{"type":"turn.started"}
+{"type":"turn.failed","error":"HTTP 429: too many requests, try again in 2h\nRequest ID: 123abc"}

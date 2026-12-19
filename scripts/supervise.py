@@ -79,13 +79,20 @@ def wait_previous_holder(owner, run, parent_alive, limit=120.0):
         owner.write_text(str(run) + "\n", encoding="utf-8")
 
 
-def acquire_slot(folder, count, wait_seconds, parent_alive):
-    """Index and fd of a free slot, or (None, None) after wait_seconds."""
+def acquire_slot(folder, count, wait_seconds, parent_alive, cooled=None):
+    """Index and fd of a free slot, (None, None) after wait_seconds, or ("cooloff", None) as soon as
+    cooled() says a cool-off began: a queued spawn learns of a limit without waiting out the queue."""
     folder.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + wait_seconds
+    every = float(os.environ.get("DELEGATOR_COOLOFF_RECHECK") or 30)
+    next_check = time.monotonic() + every
     while True:
         if cancelled or not parent_alive():
             return None, None
+        if cooled is not None and time.monotonic() >= next_check:
+            next_check = time.monotonic() + every
+            if cooled():
+                return "cooloff", None
         start = random.randrange(count)
         for step in range(count):
             index = (start + step) % count
@@ -222,8 +229,13 @@ def main():
                   file=sys.stderr)
 
     first_ppid = os.getppid()
+    # spawn.sh's signal trap drops this file, then waits for us to stop the tree and write
+    # supervise.json. On Windows a Git Bash signal cannot reach this native process.
+    cancel_flag = run / "cancel.flag"
 
     def parent_alive():
+        if cancel_flag.exists():
+            return False
         if WINDOWS:
             return all(win_process_alive(pid) for pid in args.parent_winpid)
         if os.getppid() != first_ppid:
@@ -239,17 +251,35 @@ def main():
 
     slot_fd = None
     if args.slot_key and args.max > 0:
-        from runs import state_dir
+        from runs import state_dir, write_json
         began = time.monotonic()
-        folder = state_dir() / "slots" / args.slot_key
+        # Queue start on disk at once: a run cancelled while it queues still records its wait.
+        slot_file = run / "slot.json"
         try:
-            result["slot"], slot_fd = acquire_slot(folder, args.max, args.slot_wait, parent_alive)
+            write_json(slot_file, {"queued_epoch": time.time(), "slot_wait_s": None})
+        except OSError:
+            pass
+        folder = state_dir() / "slots" / args.slot_key
+        cooled = None
+        if args.cooloff_model:
+            from runs import active_cooloff
+            cooled = lambda: bool(active_cooloff(args.slot_key, args.cooloff_model)[1])  # noqa: E731
+        try:
+            result["slot"], slot_fd = acquire_slot(folder, args.max, args.slot_wait, parent_alive, cooled)
         except OSError as exc:
             print("supervise.py: cannot lock slot files in %s (%s); the cap cannot be enforced there."
                   " Point DELEGATOR_STATE at a local disk." % (folder, exc), file=sys.stderr)
             result["reason"] = "slot-error"
             finish(2)
         result["slot_wait_s"] = round(time.monotonic() - began, 1)
+        try:
+            write_json(slot_file, {"queued_epoch": time.time() - result["slot_wait_s"], "slot_wait_s": result["slot_wait_s"]})
+        except OSError:
+            pass
+        if result["slot"] == "cooloff":
+            result["slot"] = None
+            result["reason"] = "cooloff"
+            finish(SLOT_TIMEOUT_EXIT)
         if slot_fd is None:
             result["reason"] = "cancelled" if (cancelled or not parent_alive()) else "slot-timeout"
             finish(CANCEL_EXIT if result["reason"] == "cancelled" else SLOT_TIMEOUT_EXIT)
@@ -338,7 +368,10 @@ def main():
         job.release()
     if slot_fd is not None:
         os.close(slot_fd)  # Released before spawn.sh can sleep for a usage-limit reset.
-    code = {"timeout": TIMEOUT_EXIT, "cancelled": CANCEL_EXIT}.get(result["reason"], proc.returncode)
+    code = proc.returncode
+    if code is not None and code < 0:
+        code = 128 - code  # killed by signal N: the shell's 128+N, as an unsupervised run reports it
+    code = {"timeout": TIMEOUT_EXIT, "cancelled": CANCEL_EXIT}.get(result["reason"], code)
     finish(code)
 
 

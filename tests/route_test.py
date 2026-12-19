@@ -157,9 +157,10 @@ class Route(unittest.TestCase):
         self.assertIsNone(route.near_limit("agy", "gemini-4-neon", {}, lambda cli: past))
 
     def test_effort_without_an_ordered_list_and_empty_routes(self):
-        self.assertEqual(route.choose_effort("cursor", "x", "medium", "high", "hard", set()), "high")
-        self.assertEqual(route.choose_effort("cursor", "x", "medium", "high", "normal", set()), "medium")
-        self.assertIs(route.choose_effort("cursor", "x", "max", "max", "hard", set()), False)
+        with unittest.mock.patch.object(route.reg, "allowed_efforts", return_value=None):
+            self.assertEqual(route.choose_effort("agy", "x", "medium", "high", "hard", set()), "high")
+            self.assertEqual(route.choose_effort("agy", "x", "medium", "high", "normal", set()), "medium")
+            self.assertIs(route.choose_effort("agy", "x", "max", "max", "hard", set()), False)
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             self.run_pick(config={"routes": {"debug": []}})
 
@@ -189,7 +190,7 @@ class Route(unittest.TestCase):
         result = self.run_pick(scan=only_low, config={"routes": {"debug": ["agy hydrogen[medium-high]", "claude sonnet[high]"]}})
         self.assertEqual(result["pick"]["model"], "claude-sonnet-5-5")
         self.assertIn("no allowed effort", result["skipped"][0]["reason"])
-        capped = self.run_pick(config={"routes": {"debug": ["cursor claude-opus-5-5[max]", "claude sonnet[high]"]}})
+        capped = self.run_pick(config={"routes": {"debug": ["claude opus[max]", "claude sonnet[high]"]}})
         self.assertEqual(capped["pick"]["model"], "claude-sonnet-5-5")
 
     def test_named_model_details(self):
@@ -231,11 +232,52 @@ class ShippedMatrix(unittest.TestCase):
         readme = (ROOT / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
         self.assertTrue(route.table() in readme, "README matrix is stale: paste the output of scripts/route.py table")
 
+    def test_reset_stamps_with_a_zone_name_one_instant(self):
+        from datetime import datetime, timedelta, timezone
+        epoch = 1790000000
+        now = datetime.fromtimestamp(epoch)  # this host's local wall time, as spawn.sh passes it
+        at = datetime.fromtimestamp(epoch + 3600, timezone.utc)
+        for stamp in (at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                      at.astimezone(timezone(timedelta(hours=2))).strftime("%Y-%m-%dT%H:%M:%S+02:00"),
+                      at.astimezone(timezone(timedelta(hours=-5, minutes=-30))).strftime("%Y-%m-%d %H:%M:%S-0530"),
+                      at.strftime("%Y-%m-%dT%H:%M:%S.000Z")):
+            self.assertAlmostEqual(route.reg.reset_seconds("rate limited, resets at %s" % stamp, now), 3600, delta=1, msg=stamp)
+        # Without a zone the stamp is local wall time.
+        local = datetime.fromtimestamp(epoch + 1800).strftime("%Y-%m-%d %H:%M:%S")
+        self.assertAlmostEqual(route.reg.reset_seconds("resets at %s" % local, now), 1800, delta=1)
+
+    def test_same_path_spellings(self):
+        base = Path(tempfile.mkdtemp(prefix="dlg-same-")).resolve()
+        proj = base / "Proj"
+        proj.mkdir()
+        self.assertTrue(runs.same_path(proj, str(proj) + os.sep))
+        self.assertFalse(runs.same_path(proj, base))
+        # A case alias is the same folder only where the volume ignores case (APFS default, WSL /mnt, NTFS).
+        if (base / "proj").exists():
+            self.assertTrue(runs.same_path(base / "proj", proj))
+        try:
+            os.symlink(str(proj), str(base / "link"), target_is_directory=True)
+        except (OSError, NotImplementedError):
+            pass  # no symlink privilege (Windows without developer mode)
+        else:
+            self.assertTrue(runs.same_path(base / "link", proj))
+        # A folder that is gone compares by its resolved text.
+        self.assertTrue(runs.same_path(base / "gone" / "..", base))
+        self.assertFalse(runs.same_path(base / "gone", base / "other"))
+
     def test_cli_smoke(self):
         out = subprocess.run([sys.executable, str(ROOT / "scripts" / "route.py"), "tasks"],
                              capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("review", out.stdout)
+        # cursor was removed in 0.10: say so, not "unknown CLI".
+        out = subprocess.run([sys.executable, str(ROOT / "scripts" / "route.py"), "pick", "debug", "--cli", "cursor"],
+                             capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("use --backend grok", out.stderr)
+        with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+            route.parse_pick("cursor composer-2")
+        self.assertIn("Grok Build", err.getvalue())
 
 
 if __name__ == "__main__":

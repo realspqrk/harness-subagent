@@ -10,13 +10,15 @@ What each vendor's own pages say about running its CLI from a script or another 
 - [xAI: Grok Build](#xai-grok-build)
 - [Google: Antigravity](#google-antigravity)
 - [Meta: Muse Code](#meta-muse-code)
-- [Cursor CLI](#cursor-cli)
+- [Cursor](#cursor)
 
 ## What this skill does and does not do
 
-It runs the stock, unmodified CLI under your own login, one bounded task per spawn, through the CLI's documented headless flags. It reads only what the CLI prints or writes: its stdout, stderr, documented JSON events and the report file. It never reads, copies or moves credentials or OAuth tokens. It never automates a login. It never drives a CLI turn by turn as a model backend for another agent loop. When a vendor states a reset time, it leaves that CLI alone until then. It never retries hard, rotates accounts, or tries another model on the same limited plan. Routing new work to another vendor's CLI that you have your own login for is ordinary use, not a way around a limit. The cool-off file, the run ledger and the optional concurrency cap stay on your machine and only reduce load.
+It runs the stock, unmodified CLI under your own login, one bounded task per spawn, through the CLI's documented headless flags. From each CLI it reads only what that CLI prints or writes: its stdout, stderr, documented JSON events and the report file. Locally it also reads git status, its own config file and its run ledger. It never reads, copies or moves credentials or OAuth tokens. It never automates a login. It never drives a CLI turn by turn as a model backend for another agent loop. When a vendor states a reset time, it leaves that CLI alone until then. It never retries hard, rotates accounts, or tries another model on the same limited plan. Routing new work to another vendor's CLI that you have your own login for is ordinary use, not a way around a limit. The cool-off file, the run ledger and the optional concurrency cap stay on your machine and only reduce load.
 
-Every vendor below forbids sharing an account or its credentials. Each user needs their own login.
+What crosses from one vendor to another is the brief, the files it names, `AGENTS.md`, and skills. Chat transcripts, memories and session files stay inside the CLI that made them. The [Interoperable Context letter](https://interoperable-context.org/letter) (2026-12-07, no spec yet) also leaves chat history and memories out of what it calls portable; this skill does not claim to implement it. So this skill does not drive the warm turn protocols (`codex app-server`, `grok agent stdio`, `muse serve`, `agy server`, ACP), does not speak A2A to a CLI, and does not import or translate another CLI's transcript.
+
+Do not share an account or its credentials: each user needs their own login. Antigravity's terms say so outright; the other sections below quote limits on taking credentials out of the CLI, on automated access, and on working around a limit.
 
 ## Anthropic: Claude Code
 
@@ -51,7 +53,6 @@ Every vendor below forbids sharing an account or its credentials. Each user need
 - [Meta Model API terms](https://dev.meta.ai/legal/terms-of-service), last updated 2026-12-02, §3.2: the subscription credential "may not be used to access the Services outside the coding harness or to circumvent your subscription's usage limits or billing."
 - §10.1 also bans evading rate limits or quotas, and consuming resources "excessive relative to your authorized use". The plan docs say: wait for the allowance to refresh, or upgrade.
 
-## Cursor CLI
+## Cursor
 
-- Cursor's CLI pages now redirect to Grok Build docs, and cursor.com/cli says "Cursor is now Grok Build". The same page says "Use Cursor CLI in scripts and automation workflows."
-- Cursor's [acceptable use policy](https://cursor.com/acceptable-use-policy), last updated 2026-08-11, lists "Accessing the Service through automated or non-human means, whether through a bot, script, or otherwise". Unlike xAI's policy, it has no "unauthorized" qualifier. That conflicts with Cursor's own CLI page. Check your plan's terms before you delegate to `cursor-agent`.
+Cursor is now Grok Build (cursor.com/cli, 2026-12-03); Delegator runs it as `grok` (see [xAI: Grok Build](#xai-grok-build)) and dropped its `cursor-agent` backend in 0.10.

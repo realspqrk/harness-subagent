@@ -28,6 +28,7 @@ import runs  # noqa: E402
 
 ROUTING = ROOT / "routing.json"
 DETECT_TTL = 24 * 3600
+T_CATALOG, T_USAGE = 60, 30  # seconds for agy models / agy usage --json (reg.run_checked kills the tree)
 DIFFICULTY = ("easy", "normal", "hard")
 CAPPED = ("max", "ultra")  # never chosen unless config.json allows them
 EFFORT_ORDER = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
@@ -46,6 +47,8 @@ def fail(msg):
 def parse_pick(text):
     """`codex sol[high-xhigh]` -> dict(cli, model, lo, hi). Model is resolved against the registry."""
     m = NOTATION.match(text)
+    if m and m.group("cli") in reg.REMOVED:
+        fail("pick %r: %s" % (text, reg.REMOVED[m.group("cli")]))
     if not m or m.group("cli") not in reg.HARNESSES:
         fail("bad pick %r (want: <cli> <model>[<effort>-<effort>])" % text)
     cli = m.group("cli")
@@ -140,11 +143,23 @@ def agy_catalog():
     binary = reg.shutil.which("agy")
     if not binary:
         return None
-    code, out, err = reg.run_checked([binary, "models"], 60)
+    code, out, err = reg.run_checked([binary, "models"], T_CATALOG)
+    if code is None:
+        return None  # timed out or did not start: partial output proves nothing
     if code != 0 and LOGGED_OUT.search(out + "\n" + err):
         return "not-logged-in"
     ids = sorted(set(re.findall(r"^\s*([a-z0-9][a-z0-9.-]+)\s", out, re.M)))
     return ids if code == 0 and ids else None
+
+
+def normalize_scan(data):
+    """A scan cached before login-unknown was a state stored state ok with login login-unknown for a
+    login check that timed out: read that row as login-unknown (CLIs without a login check stay ok)."""
+    for name, row in (data.get("clis") or {}).items():
+        if (isinstance(row, dict) and row.get("state") == "ok" and row.get("login") == "login-unknown"
+                and (reg.HARNESSES.get(name) or {}).get("auth")):
+            row["state"] = "login-unknown"
+    return data
 
 
 def detect(refresh=False, probe=None, catalog=None):
@@ -159,7 +174,7 @@ def detect(refresh=False, probe=None, catalog=None):
         try:
             data = json.loads(cache.read_text(encoding="utf-8"))
             if time.time() - float(data.get("epoch", 0)) < DETECT_TTL:
-                return data
+                return normalize_scan(data)
         except (ValueError, TypeError):
             pass
     probe = probe or reg.probe
@@ -192,7 +207,7 @@ def choose_effort(cli, model, lo, hi, difficulty, allow, available=None):
     usable = lambda e: (e not in CAPPED or e in allow) and (available is None or e in available)  # noqa: E731
     efforts = reg.allowed_efforts(cli, model)
     if not efforts:
-        # No ordered list (cursor puts efforts in the id): use the endpoints.
+        # No ordered list for this model: use the endpoints.
         order = [hi, lo] if difficulty == "hard" else [lo, hi]
         return next((e for e in order if usable(e)), False)
     a, b = sorted((efforts.index(lo), efforts.index(hi)))
@@ -218,7 +233,7 @@ MODEL_VENDORS = (("claude", "anthropic"), ("gpt", "openai"), ("gemini", "google"
 
 
 def vendor_of(cli, model):
-    """The maker of the model. CLIs that serve other vendors' models (agy, cursor) go by the id;
+    """The maker of the model. A CLI that serves other vendors' models (agy) goes by the id;
     an id that names no known maker is None."""
     spec = reg.HARNESSES[cli]
     if spec.get("open_ids") or not spec.get("vendor"):
@@ -235,10 +250,15 @@ def catalog_efforts(cli, model, catalog):
     return {e for e in suffixes if model + "-" + e in catalog}
 
 
+# Scan states a pick may use. login-unknown: the login check timed out, which proves nothing either
+# way (never a logout); the pick stands, with a WARN line that says to check the login.
+USABLE = ("ok", "login-unknown")
+
+
 def skip_reason(pick, effort, scan, config, allow, usage=None):
     cli, model = pick["cli"], pick["model"]
     row = scan["clis"].get(cli) or {"state": "missing"}
-    if row["state"] != "ok":
+    if row["state"] not in USABLE:
         return "%s %s" % (cli, row["state"])
     cli_conf = (config.get("clis") or {}).get(cli) or {}
     if cli_conf.get("use") is False:
@@ -276,7 +296,7 @@ def quota(cli):
     binary = reg.shutil.which("agy")
     if not binary:
         return None
-    code, out, _ = reg.run_checked([binary, "usage", "--json"], 30)
+    code, out, _ = reg.run_checked([binary, "usage", "--json"], T_USAGE)
     buckets = parse_agy_usage(out) if code == 0 else None
     if buckets is not None:
         runs.write_json(cache, {"epoch": time.time(), "buckets": buckets})
@@ -363,7 +383,7 @@ def named_pick(rows, name, cli_filter, difficulty, defaults, allow):
     """The user named a model: it wins, unchecked against the scan. The effective row (config.json
     routes, else routing.json) only supplies the effort: that model's range, else the row's range for
     the same CLI, else the CLI's everyday range. An id the registry does not list (agy Orchestrator
-    and effort-suffixed ids, cursor ids) gets no effort flag: its effort is in the id or the CLI's."""
+    and effort-suffixed ids) gets no effort flag: its effort is in the id or the CLI's."""
     try:
         cli, model = reg.resolve(name, cli_filter)
     except SystemExit:
@@ -405,11 +425,12 @@ def pick(task_id, difficulty="normal", self_vendor=None, cli_filter=None, scan=N
     chosen, skipped = [], []
     for rank, p in enumerate(picks_for(task, config, cli_filter, defaults), 1):
         row = scan["clis"].get(p["cli"]) or {}
-        available = catalog_efforts(p["cli"], p["model"], row.get("catalog")) if row.get("state") == "ok" else None
+        available = catalog_efforts(p["cli"], p["model"], row.get("catalog")) if row.get("state") in USABLE else None
         effort = choose_effort(p["cli"], p["model"], p["lo"], p["hi"], difficulty, allow, available)
         vendor = vendor_of(p["cli"], p["model"])
         option = {"rank": rank, "cli": p["cli"], "model": p["model"], "effort": effort or None, "vendor": vendor,
-                  "pick": p["text"], "why": p["why"], "native": bool(self_vendor and vendor == self_vendor)}
+                  "pick": p["text"], "why": p["why"], "native": bool(self_vendor and vendor == self_vendor),
+                  "login_unknown": row.get("state") == "login-unknown"}
         if task.get("review") and option["native"]:
             reason = "same vendor as you; a review needs another vendor"
         elif task.get("review") and vendor is None and (self_vendor or skip_vendors):
@@ -452,6 +473,9 @@ def print_pick(result):
         if head["effort"]:
             args += " --effort %s" % head["effort"]
         print("ARGS  %s --tag %s" % (args, result["task"]))
+        if head.get("login_unknown"):
+            print("WARN  the %s login check timed out at the last scan: unproven, not logged out;"
+                  " run scripts/health.sh --project <dir> before relying on it" % head["cli"])
     for o in result["next"]:
         print("NEXT  %s %s %s%s" % (o["cli"], o["model"], o["effort"] or "-", "  (native)" if o["native"] else ""))
     for o in result["skipped"]:
@@ -492,7 +516,7 @@ def init_config(scan):
         fail("%s exists; edit it instead" % path)
     clis = {}
     for name, row in scan["clis"].items():
-        entry = {"use": row["state"] == "ok"}
+        entry = {"use": row["state"] in USABLE}
         if row.get("plan"):
             entry["plan"] = row["plan"]
         clis[name] = entry
@@ -528,7 +552,7 @@ def main():
 
     if args.cmd == "pick":
         if args.cli and args.cli not in reg.HARNESSES:
-            fail("unknown CLI %r" % args.cli)
+            fail(reg.REMOVED.get(args.cli) or "unknown CLI %r" % args.cli)
         scan = None if args.model else detect(args.refresh)
         result = pick(args.task, args.difficulty, args.self_vendor, args.cli, scan=scan, skip=args.skip, model=args.model)
         if args.json:

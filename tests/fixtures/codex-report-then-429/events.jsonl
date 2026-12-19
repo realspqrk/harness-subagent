@@ -1,0 +1,4 @@
+{"type":"thread.started","thread_id":"0b7e7c6e-1f2a-4c3d-9e8f-123456789abc"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"type":"agent_message","text":"VERDICT — CODEX_PARTIAL"}}
+{"type":"turn.failed","error":{"message":"exceeded retry limit, last status: 429 Too Many Requests; try again in 1s"}}

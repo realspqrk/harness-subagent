@@ -1,10 +1,17 @@
 #!/usr/bin/env python3
 """Session identity and JSONL event capture for spawn.sh (resume validation, codex/agy events)."""
-import json, pathlib, re, sys
+import json, os, pathlib, re, sys
 action, run, project, backend, model, effort, sid, skip, resume = sys.argv[1:]
 run = pathlib.Path(run).resolve()
-key = {'claude': 'session_id', 'grok': 'session_id', 'codex': 'thread_id', 'agy': 'conversation_id', 'cursor': 'session_id', 'muse': 'session_id'}[backend]
+key = {'claude': 'session_id', 'grok': 'session_id', 'codex': 'thread_id', 'agy': 'conversation_id', 'muse': 'session_id'}[backend]
 uuid = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
+
+def same_dir(a, b):
+    # One folder however it is spelled (case-insensitive APFS or /mnt, symlinks); resolved text if gone.
+    try:
+        return os.path.samefile(a, b)
+    except (OSError, ValueError):
+        return pathlib.Path(a).resolve() == pathlib.Path(b).resolve()
 
 def load_identity():
     return json.loads((run / 'session.json').read_text(encoding='utf-8'))
@@ -27,9 +34,9 @@ def validate_resume():
     for field in ('cwd', 'origin_run', 'attempt_run'):
         if not isinstance(d.get(field), str) or not pathlib.Path(d[field]).is_absolute():
             raise ValueError('identity missing resolved path: ' + field)
-    if pathlib.Path(d['cwd']).resolve() != pathlib.Path(project).resolve():
+    if not same_dir(d['cwd'], project):
         raise ValueError('identity mismatch: resolved cwd')
-    if run in (pathlib.Path(d['attempt_run']).resolve(), pathlib.Path(d['origin_run']).resolve()):
+    if same_dir(run, d['attempt_run']) or same_dir(run, d['origin_run']):
         raise ValueError('resume requires a separate attempt directory; preserve prior artifacts')
     return d
 
@@ -75,6 +82,9 @@ try:
         # error so the CLI is not SIGPIPEd and events.jsonl stays complete.
         # Read stdin as bytes: locale text mode (cp1252) mojibakes UTF-8 and
         # collapses CRLF. Decode UTF-8 per record for parse only.
+        (run / 'terminal-error.log').unlink(missing_ok=True)
+        # completed or failed: how the last turn ended. A completed turn got past every error before it.
+        (run / 'turn-outcome.txt').unlink(missing_ok=True)
         with (run / 'provider-errors.log').open('w', encoding='utf-8', newline='\n') as errors:
             with (run / 'events.jsonl').open('wb') as events_out:
                 for raw in sys.stdin.buffer:
@@ -126,13 +136,24 @@ try:
                                 if delta.get('type') == 'text_delta' and isinstance(delta.get('text'), str):
                                     deltas.append(delta['text'])
                         error = None
+                        terminal = kind in ('thread.failed', 'turn.failed')
                         if kind in ('error', 'thread.failed', 'turn.failed'):
                             error = event.get('error', event.get('message'))
                         elif kind == 'result' and (result.get('error') or result.get('is_error')):
                             error = result.get('error', result.get('response'))
+                            terminal = True
                         if error is not None:
-                            errors.write((error if isinstance(error, str) else json.dumps(error, ensure_ascii=False)) + '\n')
+                            line = (error if isinstance(error, str) else json.dumps(error, ensure_ascii=False)) + '\n'
+                            errors.write(line)
                             errors.flush()
+                        # The error that ended the run, apart from errors the CLI retried before it.
+                        if terminal and error is not None:
+                            with (run / 'terminal-error.log').open('w', encoding='utf-8', newline='\n') as final:
+                                final.write(line)
+                            (run / 'turn-outcome.txt').write_bytes(b'failed\n')
+                        elif kind in ('turn.completed', 'result'):
+                            (run / 'terminal-error.log').unlink(missing_ok=True)
+                            (run / 'turn-outcome.txt').write_bytes(b'failed\n' if terminal else b'completed\n')
                     except Exception as exc:
                         if parse_error is None:
                             parse_error = exc
